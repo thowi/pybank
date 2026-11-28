@@ -5,6 +5,7 @@ Accounts are configured in a TOML file passed as `--config`.
 
 import itertools
 import logging
+import pathlib
 import shutil
 import sys
 import textwrap
@@ -16,8 +17,9 @@ import click
 from beancount import loader
 from beancount.core import data
 from beancount.parser import printer
+from beanprice.sources import yahoo
 
-from pybank import config
+from pybank import config, stock_history
 from pybank.importer.beancount import (
     IN_TRANSIT,
     META_COUNTERPARTY_ACCOUNT,
@@ -69,6 +71,7 @@ def _cli() -> click.Group:
     group.callback = configure
     group.add_command(_categorize)
     group.add_command(_confirm_transfers)
+    group.add_command(_fetch_stocks)
     group.add_command(_review_ui)
     group.add_command(_unpaired)
     return group
@@ -293,6 +296,29 @@ def _review_ui(ctx: click.Context, ledger: str, port: int, year: int | None) -> 
     # Opens once the server is likely up, uvicorn.run blocks until Ctrl-C.
     threading.Timer(1, webbrowser.open, [url]).start()
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
+@click.command("fetch-stocks")
+@click.argument("ledger", type=click.Path(dir_okay=False, exists=True))
+@click.option(
+    "--cache",
+    help="The history file. Default: stock-history.json next to LEDGER.",
+    type=click.Path(dir_okay=False),
+)
+def _fetch_stocks(ledger: str, cache: str | None) -> None:
+    """Fetch the splits and daily closes of each stock held in LEDGER."""
+    path = pathlib.Path(cache) if cache else pathlib.Path(ledger).parent / "stock-history.json"
+    tickers = stock_history.held_symbols(_load_ledger(ledger))
+    histories = stock_history.load(path)
+    failures = stock_history.refresh(yahoo.Source().session, tickers, histories)
+    for symbol in sorted(tickers):
+        if symbol in failures:
+            click.echo(f"{symbol}: Failed, kept any cached history. {failures[symbol]}", err=True)
+        else:
+            history = histories[symbol]
+            click.echo(f"{symbol}: {len(history.closes)} closes, {len(history.splits)} splits")
+    stock_history.save(path, histories)
+    click.echo(f"Wrote {path}")
 
 
 @click.command("unpaired")
