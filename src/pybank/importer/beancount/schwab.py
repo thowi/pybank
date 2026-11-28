@@ -144,6 +144,9 @@ def _identify(filepath: str, required: set[str]) -> bool:
 
 
 def _date(value: str) -> datetime.date:
+    # A late row reads "<posted> as of <effective>". The other account of a
+    # transfer books it on the posted day.
+    value = value.split(" as of ")[0]
     for date_format in _DATE_FORMATS:
         try:
             return datetime.datetime.strptime(value, date_format).date()
@@ -237,7 +240,8 @@ class BrokerageImporter(beangulp.Importer):
     and a totals footer, and the newer plain one. A row books against the
     account its action names, or stays uncategorized as one side of a
     transfer. A trade books its cash only, so the shares of a security
-    bought there are not tracked.
+    bought there are not tracked. A row of shares with no amount, such as a
+    transfer of shares in or out, is skipped and logged.
     """
 
     def __init__(self, accounts: BrokerageAccounts):
@@ -256,6 +260,13 @@ class BrokerageImporter(beangulp.Importer):
             for row in raw
             if row and row[0] and not row[0].startswith(_TOTAL_ROW)
         ]
+        for row in rows:
+            if row[_QUANTITY] and not row[_AMOUNT]:
+                logger.info(
+                    "Skipped %s %s %s on %s, which moves no cash.",
+                    *(row[key] for key in (_ACTION, _QUANTITY, _SYMBOL, _DATE)),
+                )
+        rows = [row for row in rows if not row[_QUANTITY] or row[_AMOUNT]]
         dates = [_date(row[_DATE]) for row in rows]
         ids = identity.import_ids(
             [_id_fields("brokerage", date, row) for date, row in zip(dates, rows)]

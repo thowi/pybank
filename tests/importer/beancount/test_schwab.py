@@ -165,6 +165,23 @@ def test_a_brokerage_transfer_stays_uncategorized(tmp_path, brokerage):
     assert qif.META_CATEGORY_SOURCE not in wire.meta
 
 
+def test_a_late_row_books_on_its_posted_day_and_a_row_of_shares_only_is_skipped(
+    tmp_path, brokerage, caplog
+):
+    content = (
+        _BROKERAGE_HEADER + "\n"
+        '"04/03/2024 as of 03/29/2024","Journaled Shares","ABCD","ABCD INC","7","","",""\n'
+        '"04/02/2024 as of 03/28/2024","Journal","","JOURNAL FROM AWARDS","","","","$50.00"\n'
+        '"04/01/2024","Security Transfer","ABCD","ABCD INC","-7","","",""\n'
+    )
+    with caplog.at_level("INFO"):
+        entries = brokerage.extract(_write(tmp_path, "late.csv", content), [])
+
+    assert [t.date for t in entries] == [datetime.date(2024, 4, 2)]
+    assert "Journaled Shares 7 ABCD" in caplog.text
+    assert "Security Transfer -7 ABCD" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("bank_type", "account", "number"),
     [
