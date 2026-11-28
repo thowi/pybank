@@ -395,6 +395,27 @@ pair awaiting an answer.
 Still open: 3 PostFinance credits of 2024 with an unknown sender, and the 9
 Revolut card charges above.
 
+### Schwab, decided 2026-11-29
+
+The rebuild with the Schwab importers leaves 8 pairs awaiting an answer.
+Decided: They wait until the remaining accounts are imported. Each new
+account brings the other leg of some transfers, so more pairs then book
+unasked. Until then their legs stay uncategorized.
+
+One move of award shares from the EAC to IBKR moves shares, and the
+matcher pairs cash legs only:
+
+- The EAC row takes the lots out. IBKR's ACATS rows book them in, two days
+  later, with the same lot dates and the same total cost. Both rows book
+  their other leg to `Expenses:Uncategorized`.
+- In between, the brokerage CSV shows the shares coming in and going out.
+  These rows carry a quantity but no amount, so the brokerage importer
+  skips them. A fractional share stays behind in the brokerage account
+  (hypothesis: The later dividends there are paid on it).
+
+Open: Book the move through `Assets:Transfers:InTransit`, by hand or by a
+matcher that pairs share legs on symbol, units and lot dates.
+
 ## Categorization v1
 
 - The QIF labels are already carried in, see the mapping above. The rules
