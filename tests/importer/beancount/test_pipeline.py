@@ -14,6 +14,7 @@ from pybank.importer.beancount import (
     refunds,
     revolut,
     routing,
+    schwab,
     see,
     wise,
 )
@@ -42,6 +43,14 @@ cash = "Assets:Broker:Cash"
 
 [revolut.accounts]
 CHF = "Assets:App:CHF"
+
+[schwab.brokerage]
+cash = "Assets:Broker2:Cash"
+
+[schwab.eac]
+cash = "Assets:Awards:Cash"
+securities = "Assets:Awards:Shares"
+vest = "Income:Vest"
 
 [see.targets]
 "Old Savings" = { account = "Assets:Bank:Savings", currency = "EUR" }
@@ -75,7 +84,7 @@ def _of_type(importers, cls):
 def test_a_full_config_builds_every_importer(tmp_path):
     built = pipeline._importers(config.load(_write(tmp_path, FULL_CONFIG)))
 
-    assert len(built) == 9
+    assert len(built) == 11
     for cls in (
         dkb.CheckingImporter,
         dkb.CreditCardImporter,
@@ -84,6 +93,8 @@ def test_a_full_config_builds_every_importer(tmp_path):
         postfinance.CreditCardImporter,
         qif.Importer,
         revolut.Importer,
+        schwab.BrokerageImporter,
+        schwab.EacImporter,
         see.Importer,
         wise.Importer,
     ):
@@ -233,8 +244,33 @@ def test_an_unknown_ibkr_key_is_reported(tmp_path):
         pipeline._importers(loaded)
 
 
+def test_schwab_accounts_reach_each_importer(tmp_path):
+    built = pipeline._importers(config.load(_write(tmp_path, FULL_CONFIG)))
+
+    (eac,) = _of_type(built, schwab.EacImporter)
+    assert eac._accounts.vest == "Income:Vest"
+    assert eac._accounts.pnl == schwab.EacAccounts._field_defaults["pnl"]
+    (brokerage,) = _of_type(built, schwab.BrokerageImporter)
+    assert brokerage.account("ignored.csv") == "Assets:Broker2:Cash"
+
+
+@pytest.mark.parametrize(
+    ("content", "match"),
+    [
+        ('[schwab.eac]\ncash = "Assets:A"\n', r"schwab\.eac"),
+        ('[schwab.ira]\ncash = "Assets:A"\n', "ira"),
+        ("[schwab]\n", "brokerage or an EAC"),
+    ],
+)
+def test_a_bad_schwab_section_is_reported(tmp_path, content, match):
+    loaded = config.load(_write(tmp_path, content))
+
+    with pytest.raises(routing.ConfigError, match=match):
+        pipeline._importers(loaded)
+
+
 def test_ingest_wires_every_importer_and_hook(tmp_path):
     run = pipeline.ingest(_write(tmp_path, FULL_CONFIG))
 
-    assert len(run.importers) == 9
+    assert len(run.importers) == 11
     assert len(run.hooks) == 6

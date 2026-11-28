@@ -21,6 +21,7 @@ from . import (
     revolut,
     routing,
     rules,
+    schwab,
     see,
     transfer_hints,
     transfer_matcher,
@@ -100,6 +101,26 @@ def _revolut(section: dict) -> list[beangulp.Importer]:
     return [revolut.Importer(accounts)]
 
 
+def _schwab(section: dict) -> list[beangulp.Importer]:
+    kinds = {
+        "brokerage": (schwab.BrokerageAccounts, schwab.BrokerageImporter),
+        "eac": (schwab.EacAccounts, schwab.EacImporter),
+    }
+    unknown = sorted(set(section) - set(kinds))
+    if unknown:
+        raise routing.ConfigError(f"Unknown [schwab] tables: {', '.join(unknown)}")
+    if not section:
+        raise routing.ConfigError("[schwab] needs a brokerage or an EAC table")
+    importers = []
+    for name, (accounts, importer) in kinds.items():
+        if name in section:
+            try:
+                importers.append(importer(accounts(**section[name])))
+            except TypeError as err:
+                raise routing.ConfigError(f"[schwab.{name}]: {err}") from err
+    return importers
+
+
 def _see(section: dict) -> list[beangulp.Importer]:
     # The database holds what the QIF export holds, so the config is the same.
     return [see.Importer(_qif_targets(section, "see"), section.get("categories", {}))]
@@ -120,6 +141,7 @@ _BUILDERS = {
     "postfinance": _postfinance,
     "qif": _qif,
     "revolut": _revolut,
+    "schwab": _schwab,
     "see": _see,
     "wise": _wise,
 }
