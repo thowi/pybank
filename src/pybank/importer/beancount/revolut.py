@@ -18,13 +18,12 @@ from beangulp import exceptions
 
 from ... import csvfile, text
 from . import (
-    BANK_FEES,
     CATEGORY_SOURCE_STATEMENT,
-    FX_FEES,
     IN_TRANSIT,
     META_BANK_TYPE,
     META_CONVERSION_ID,
     UNCATEGORIZED,
+    SharedAccounts,
     identity,
     qif,
     routing,
@@ -153,8 +152,9 @@ class Importer(beangulp.Importer):
     matcher pairs its legs.
     """
 
-    def __init__(self, accounts: Mapping[str, data.Account]):
+    def __init__(self, accounts: Mapping[str, data.Account], shared: SharedAccounts):
         self._accounts = dict(accounts)
+        self._shared = shared
 
     def identify(self, filepath: str) -> bool:
         if not filepath.lower().endswith(".csv"):
@@ -261,7 +261,7 @@ class Importer(beangulp.Importer):
         # transfer matcher and the QIF sidecar can pair by its gross amount.
         meta[META_BANK_TYPE] = row.type
         meta[qif.META_CATEGORY_SOURCE] = CATEGORY_SOURCE_STATEMENT
-        fee_account = FX_FEES if row.type == _EXCHANGE else BANK_FEES
+        fee_account = self._shared.fx_fees if row.type == _EXCHANGE else self._shared.bank_fees
         fee = amount.Amount(row.fee, row.currency)
         postings = [
             data.Posting(account, -fee, None, None, None, None),

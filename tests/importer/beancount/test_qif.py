@@ -6,7 +6,9 @@ from beancount import loader
 from beancount.core import data, flags
 from beancount.parser import printer
 
-from pybank.importer.beancount import IN_TRANSIT, OPENING_BALANCES, UNCATEGORIZED, qif
+from pybank.importer.beancount import IN_TRANSIT, UNCATEGORIZED, SharedAccounts, qif
+
+SHARED = SharedAccounts()
 
 CHECKING = "Assets:Bank:Checking"
 CARD = "Liabilities:Bank:Card"
@@ -172,7 +174,7 @@ def _write(tmp_path, name, content):
 
 @pytest.fixture
 def importer():
-    return qif.Importer(TARGETS)
+    return qif.Importer(TARGETS, SHARED)
 
 
 @pytest.fixture
@@ -282,7 +284,7 @@ def test_an_undeclared_category_falls_back_to_an_expense(importer, path):
 
 def test_a_category_override_wins(path):
     overrides = {"Unheard Of": "Assets:Elsewhere", "Groceries": "Expenses:Food"}
-    txns = _by_narration(qif.Importer(TARGETS, overrides).extract(path, []))
+    txns = _by_narration(qif.Importer(TARGETS, SHARED, overrides).extract(path, []))
 
     assert txns["Bookshop"].postings[1].account == "Assets:Elsewhere"
     assert txns["Grocer Ltd"].postings[1].account == "Expenses:Food"
@@ -305,7 +307,7 @@ def test_a_transfer_from_the_account_itself_is_its_opening_balance(tmp_path, imp
     txns = _txns(importer.extract(_write(tmp_path, "opening.qif", content), []))
 
     assert txns[0].payee == "Starting Balance"
-    assert txns[0].postings[1].account == OPENING_BALANCES
+    assert txns[0].postings[1].account == SHARED.opening_balances
 
 
 def test_any_other_transfer_from_the_account_itself_is_a_transfer(tmp_path, importer):
@@ -487,14 +489,14 @@ def test_an_undeclared_category_is_reported_once(importer, path, caplog):
 
 
 def test_an_override_silences_the_undeclared_warning(path, caplog):
-    qif.Importer(TARGETS, {"Unheard Of": "Expenses:Books"}).extract(path, [])
+    qif.Importer(TARGETS, SHARED, {"Unheard Of": "Expenses:Books"}).extract(path, [])
 
     assert "is not declared" not in caplog.text
 
 
 def test_a_category_override_wins_over_a_transfer(path):
     """A bracketed label can be mapped too, before any transfer rule applies."""
-    importer = qif.Importer(TARGETS, {"[Card]": "Assets:Elsewhere"})
+    importer = qif.Importer(TARGETS, SHARED, {"[Card]": "Assets:Elsewhere"})
     txn = _by_narration(importer.extract(path, []))["Moving money"]
 
     assert txn.postings[1].account == "Assets:Elsewhere"

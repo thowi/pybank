@@ -8,14 +8,15 @@ from beancount.parser import printer
 from beangulp import exceptions, extract
 
 from pybank.importer.beancount import (
-    BANK_FEES,
-    FX_FEES,
     IN_TRANSIT,
     UNCATEGORIZED,
+    SharedAccounts,
     revolut,
     routing,
     transfer_matcher,
 )
+
+SHARED = SharedAccounts()
 
 CHF = "Assets:Revolut:CHF"
 EUR = "Assets:Revolut:EUR"
@@ -54,7 +55,7 @@ def _write(tmp_path, name, content):
 
 @pytest.fixture
 def importer():
-    return revolut.Importer({"CHF": CHF, "EUR": EUR})
+    return revolut.Importer({"CHF": CHF, "EUR": EUR}, SHARED)
 
 
 @pytest.fixture
@@ -111,7 +112,7 @@ def test_a_savings_row_is_refused(tmp_path, importer):
 
 
 def test_a_currency_with_no_account_configured_names_the_currency(tmp_path):
-    importer = revolut.Importer({"CHF": CHF})
+    importer = revolut.Importer({"CHF": CHF}, SHARED)
     path = _write(tmp_path, "eur.csv", EUR_CSV)
 
     # The file is still ours. Only the config falls short, so name the currency.
@@ -170,14 +171,14 @@ def test_a_fee_books_as_its_own_transaction(importer, chf_path):
     assert fee.meta["category-source"] == "statement"
     assert [(p.account, p.units.number) for p in fee.postings] == [
         (CHF, decimal.Decimal("-1.50")),
-        (BANK_FEES, decimal.Decimal("1.50")),
+        (SHARED.bank_fees, decimal.Decimal("1.50")),
     ]
     assert fee.meta["import-id"] != topup.meta["import-id"]
 
 
 def test_an_exchange_fee_is_a_foreign_exchange_fee(importer, chf_path):
     fees = [t for t in _txns(importer.extract(chf_path, [])) if t.narration.startswith("Fee: ")]
-    assert [t.postings[1].account for t in fees] == [BANK_FEES, FX_FEES]
+    assert [t.postings[1].account for t in fees] == [SHARED.bank_fees, SHARED.fx_fees]
 
 
 def test_a_refunded_fee_books_back(tmp_path, importer):
@@ -278,7 +279,7 @@ def test_extracted_directives_load(tmp_path, importer, chf_path):
 
     ledger = tmp_path / "ledger.beancount"
     with ledger.open("w") as out:
-        for account in (CHF, IN_TRANSIT, UNCATEGORIZED, BANK_FEES, FX_FEES):
+        for account in (CHF, IN_TRANSIT, UNCATEGORIZED, SHARED.bank_fees, SHARED.fx_fees):
             out.write(f"2026-01-01 open {account}\n")
         printer.print_entries(entries, file=out)
 

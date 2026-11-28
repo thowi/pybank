@@ -17,7 +17,7 @@ import beangulp
 from beancount.core import amount, data, flags
 
 from ... import csvfile, text
-from . import IN_TRANSIT, OPENING_BALANCES, UNCATEGORIZED, identity
+from . import IN_TRANSIT, UNCATEGORIZED, SharedAccounts, identity
 
 # Records under `!Account` declare accounts while AutoSwitch is on. Once it is
 # cleared, a one-record `!Account` section selects the account that the
@@ -275,16 +275,19 @@ class Importer(beangulp.Importer):
     def __init__(
         self,
         targets: Mapping[str, Target],
+        shared: SharedAccounts,
         categories: Mapping[str, data.Account] = {},
     ):
         """Maps the export's accounts and categories to ledger accounts.
 
         :param targets: Ledger account and currency per account name in the
             export. Accounts left out are skipped.
+        :param shared: Where an opening balance books.
         :param categories: Ledger account per QIF category label, for the ones
             whose derived name is wrong. Every other label is derived.
         """
         self._targets = targets
+        self._shared = shared
         self._categories = categories
 
     def identify(self, filepath: str) -> bool:
@@ -393,7 +396,7 @@ class Importer(beangulp.Importer):
         # The exporter writes that label on plain transfers too, so the payee
         # decides.
         if leg.label == f"[{row.source}]" and row.payee == _OPENING_PAYEE:
-            return OPENING_BALANCES
+            return self._shared.opening_balances
         # Both legs of a transfer land here and cancel out, so a nonzero
         # clearing balance is the report of what failed to pair up.
         if _is_transfer(leg.label):

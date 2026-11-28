@@ -6,6 +6,7 @@ from beancount.core import amount, data, flags
 from pybank import config
 from pybank.importer.beancount import (
     UNCATEGORIZED,
+    SharedAccounts,
     dkb,
     ibkr,
     pipeline,
@@ -28,6 +29,7 @@ FULL_CONFIG = """\
 
 [ibkr]
 cash = "Assets:Broker:Cash"
+securities = "Assets:Broker:Securities"
 
 [postfinance.card]
 "0000" = "Liabilities:Bank:Card"
@@ -141,13 +143,39 @@ def test_a_bare_account_name_where_a_table_belongs_is_reported(tmp_path):
         pipeline._importers(loaded)
 
 
+IBKR_SECTION = '[ibkr]\ncash = "Assets:Broker:Cash"\nsecurities = "Assets:Broker:Securities"\n'
+
+
 def test_ibkr_overrides_only_what_the_config_names(tmp_path):
-    loaded = config.load(_write(tmp_path, '[ibkr]\ncash = "Assets:Broker:Cash"\n'))
+    loaded = config.load(_write(tmp_path, IBKR_SECTION))
 
     importer = pipeline._importers(loaded)[0]
 
     assert importer.account("ignored.xml") == "Assets:Broker:Cash"
-    assert importer._accounts.dividends == ibkr.DEFAULT_ACCOUNTS.dividends
+    assert importer._accounts.dividends == ibkr.Accounts._field_defaults["dividends"]
+    assert importer._accounts.withholding_tax == SharedAccounts().withholding_tax
+
+
+def test_a_section_withholding_tax_wins_over_the_accounts_table(tmp_path):
+    content = (
+        '[accounts]\nwithholding_tax = "Expenses:Tax:Shared"\n\n'
+        + IBKR_SECTION
+        + 'withholding_tax = "Expenses:Tax:Own"\n\n'
+        + '[schwab.brokerage]\ncash = "Assets:Broker2:Cash"\n'
+    )
+    built = pipeline._importers(config.load(_write(tmp_path, content)))
+
+    (broker,) = _of_type(built, ibkr.Importer)
+    (brokerage,) = _of_type(built, schwab.BrokerageImporter)
+    assert broker._accounts.withholding_tax == "Expenses:Tax:Own"
+    assert brokerage._accounts.withholding_tax == "Expenses:Tax:Shared"
+
+
+def test_ibkr_without_securities_is_reported(tmp_path):
+    loaded = config.load(_write(tmp_path, '[ibkr]\ncash = "Assets:Broker:Cash"\n'))
+
+    with pytest.raises(routing.ConfigError, match="securities"):
+        pipeline._importers(loaded)
 
 
 def test_qif_targets_become_account_and_currency(tmp_path):
@@ -199,7 +227,10 @@ def test_the_hooks_keep_one_copy_of_a_hinted_row_the_export_also_holds(tmp_path)
         ),
     ]
 
-    for hook in pipeline._hooks(config.hints(loaded), {}, [], refunds.Config(), {}, {}):
+    hooks = pipeline._hooks(
+        SharedAccounts(), config.hints(loaded), {}, [], refunds.Config(), {}, {}
+    )
+    for hook in hooks:
         groups = hook(groups, [])
 
     statements, exported = groups[0][1], groups[1][1]
@@ -207,6 +238,46 @@ def test_the_hooks_keep_one_copy_of_a_hinted_row_the_export_also_holds(tmp_path)
     (kept,) = statements
     assert kept.postings[1].account == "Assets:Receivable:Friends"
     assert kept.meta[qif.META_CATEGORY_SOURCE] == qif.CATEGORY_SOURCE_QIF
+
+
+SHARED_CONFIG = """\
+[accounts]
+opening_balances = "Equity:Start"
+withholding_tax = "Expenses:Tax:AtSource"
+
+[postfinance.card]
+"0000" = "Liabilities:Bank:Card"
+
+[qif.targets]
+"Old Card" = { account = "Liabilities:Bank:Card", currency = "CHF" }
+
+[schwab.brokerage]
+cash = "Assets:Broker2:Cash"
+"""
+
+
+def test_the_accounts_table_reaches_the_importers_and_the_hooks(tmp_path):
+    run = pipeline.ingest(_write(tmp_path, SHARED_CONFIG))
+    card, export, brokerage = run.importers
+    # The export books an opening balance that a statement deposit repeats.
+    groups = [
+        ("card.csv", [_row(UNCATEGORIZED, flags.FLAG_WARNING)], "Liabilities:Bank:Card", card),
+        ("old.qif", [_row("Equity:Start", flags.FLAG_OKAY)], "Liabilities:Bank:Card", export),
+    ]
+
+    for hook in run.hooks:
+        groups = hook(groups, [])
+
+    assert brokerage._accounts.withholding_tax == "Expenses:Tax:AtSource"
+    # An opening balance is no statement row, so the export keeps it.
+    assert len(groups[1][1]) == 1
+
+
+def test_an_unknown_accounts_key_is_reported(tmp_path):
+    loaded = config.load(_write(tmp_path, '[accounts]\nnonsense = "Assets:A"\n' + ONE_SECTION))
+
+    with pytest.raises(routing.ConfigError, match=r"\[accounts\]"):
+        pipeline._importers(loaded)
 
 
 def test_an_empty_config_is_an_error_rather_than_a_silent_no_op(tmp_path):
@@ -238,7 +309,7 @@ def test_a_qif_target_missing_its_currency_names_the_target(tmp_path):
 
 
 def test_an_unknown_ibkr_key_is_reported(tmp_path):
-    loaded = config.load(_write(tmp_path, '[ibkr]\nnonsense = "Assets:A"\n'))
+    loaded = config.load(_write(tmp_path, IBKR_SECTION + 'nonsense = "Assets:A"\n'))
 
     with pytest.raises(routing.ConfigError, match="ibkr"):
         pipeline._importers(loaded)

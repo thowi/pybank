@@ -15,12 +15,14 @@ from beancount.parser import printer
 from pybank.importer.beancount import (
     IN_TRANSIT,
     META_CONVERSION_ID,
-    OPENING_BALANCES,
     UNCATEGORIZED,
+    SharedAccounts,
     qif,
     routing,
     see,
 )
+
+SHARED = SharedAccounts()
 
 CHECKING = "Assets:Bank:Checking"
 CARD = "Liabilities:Bank:Card"
@@ -128,7 +130,7 @@ def _write(tmp_path, transactions=TRANSACTIONS, accounts=ACCOUNTS):
 
 @pytest.fixture
 def importer():
-    return see.Importer(TARGETS, {"*Old Vault": "Assets:Vault"})
+    return see.Importer(TARGETS, SHARED, {"*Old Vault": "Assets:Vault"})
 
 
 @pytest.fixture
@@ -196,7 +198,7 @@ def test_categories_book_like_the_qif_export(importer, path):
 
 def test_a_row_on_its_own_account_with_the_opening_payee_opens_it(importer, path):
     txn = _by_narration(importer.extract(path, []))[""]
-    assert txn.postings[1].account == OPENING_BALANCES
+    assert txn.postings[1].account == SHARED.opening_balances
 
 
 def test_linked_transfer_legs_share_a_conversion_id(importer, path):

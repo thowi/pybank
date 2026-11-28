@@ -11,6 +11,7 @@ import beangulp
 from pybank import config
 
 from . import (
+    SharedAccounts,
     categorize,
     dkb,
     ibkr,
@@ -42,7 +43,14 @@ def _accounts(section: dict, key: str, table: str) -> dict | None:
     return accounts
 
 
-def _dkb(section: dict) -> list[beangulp.Importer]:
+def _shared(loaded: dict) -> SharedAccounts:
+    try:
+        return SharedAccounts(**loaded.get("accounts", {}))
+    except TypeError as err:
+        raise routing.ConfigError(f"[accounts]: {err}") from err
+
+
+def _dkb(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
     # The library is EUR-only in practice, but the account decides, not us.
     currency = section.get("currency", "EUR")
     importers = []
@@ -55,15 +63,15 @@ def _dkb(section: dict) -> list[beangulp.Importer]:
     return importers
 
 
-def _ibkr(section: dict) -> list[beangulp.Importer]:
+def _ibkr(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
     try:
-        accounts = ibkr.Accounts(**section)
+        accounts = ibkr.Accounts(**{"withholding_tax": shared.withholding_tax, **section})
     except TypeError as err:
         raise routing.ConfigError(f"[ibkr]: {err}") from err
     return [ibkr.Importer(accounts)]
 
 
-def _postfinance(section: dict) -> list[beangulp.Importer]:
+def _postfinance(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
     importers = []
     card = _accounts(section, "card", "postfinance.card")
     if card is not None:
@@ -90,18 +98,18 @@ def _qif_targets(section: dict, table: str) -> dict[str, qif.Target]:
     return targets
 
 
-def _qif(section: dict) -> list[beangulp.Importer]:
-    return [qif.Importer(_qif_targets(section, "qif"), section.get("categories", {}))]
+def _qif(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
+    return [qif.Importer(_qif_targets(section, "qif"), shared, section.get("categories", {}))]
 
 
-def _revolut(section: dict) -> list[beangulp.Importer]:
+def _revolut(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
     accounts = _accounts(section, "accounts", "revolut.accounts")
     if not accounts:
         raise routing.ConfigError("[revolut.accounts] must map at least one currency to an account")
-    return [revolut.Importer(accounts)]
+    return [revolut.Importer(accounts, shared)]
 
 
-def _schwab(section: dict) -> list[beangulp.Importer]:
+def _schwab(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
     kinds = {
         "brokerage": (schwab.BrokerageAccounts, schwab.BrokerageImporter),
         "eac": (schwab.EacAccounts, schwab.EacImporter),
@@ -115,22 +123,23 @@ def _schwab(section: dict) -> list[beangulp.Importer]:
     for name, (accounts, importer) in kinds.items():
         if name in section:
             try:
-                importers.append(importer(accounts(**section[name])))
+                table = {"withholding_tax": shared.withholding_tax, **section[name]}
+                importers.append(importer(accounts(**table)))
             except TypeError as err:
                 raise routing.ConfigError(f"[schwab.{name}]: {err}") from err
     return importers
 
 
-def _see(section: dict) -> list[beangulp.Importer]:
+def _see(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
     # The database holds what the QIF export holds, so the config is the same.
-    return [see.Importer(_qif_targets(section, "see"), section.get("categories", {}))]
+    return [see.Importer(_qif_targets(section, "see"), shared, section.get("categories", {}))]
 
 
-def _wise(section: dict) -> list[beangulp.Importer]:
+def _wise(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
     accounts = _accounts(section, "accounts", "wise.accounts")
     if not accounts:
         raise routing.ConfigError("[wise.accounts] must map at least one currency to an account")
-    return [wise.Importer(accounts)]
+    return [wise.Importer(accounts, shared)]
 
 
 # One builder per config section. A section that is absent contributes no
@@ -152,13 +161,14 @@ def _importers(loaded: dict) -> list[beangulp.Importer]:
 
     Raises `routing.ConfigError` on a bad section.
     """
-    unknown = sorted(set(loaded) - set(_BUILDERS) - {"categorize", "transfers"})
+    unknown = sorted(set(loaded) - set(_BUILDERS) - {"accounts", "categorize", "transfers"})
     if unknown:
         raise routing.ConfigError(f"Unknown config sections: {', '.join(unknown)}")
+    shared = _shared(loaded)
     result = []
     for name, build in _BUILDERS.items():
         if name in loaded:
-            result.extend(build(loaded[name]))
+            result.extend(build(loaded[name], shared))
     if not result:
         raise routing.ConfigError(
             f"No importers configured. Expected one of: {', '.join(_BUILDERS)}"
@@ -167,6 +177,7 @@ def _importers(loaded: dict) -> list[beangulp.Importer]:
 
 
 def _hooks(
+    shared: SharedAccounts,
     hints: list[transfer_hints.Hint],
     answers: transfer_matcher.Answers,
     categorization: list[rules.Rule],
@@ -184,9 +195,9 @@ def _hooks(
     # The approved and suggested categories run last, so they book only what
     # is still open.
     return [
-        qif_sidecar.donate,
+        functools.partial(qif_sidecar.donate, shared),
         functools.partial(transfer_hints.book, hints),
-        functools.partial(transfer_matcher.book, answers),
+        functools.partial(transfer_matcher.book, answers, shared),
         functools.partial(rules.book, categorization),
         functools.partial(refunds.book, refund),
         functools.partial(categorize.book, categories, suggested),
@@ -201,6 +212,7 @@ def ingest(config_path: str) -> beangulp.Ingest:
     loaded = config.load(config_path)
     rules_path = config.rules_path(config_path)
     hooks = _hooks(
+        _shared(loaded),
         config.hints(loaded),
         transfer_matcher.load_answers(config.answers_path(config_path)),
         config.load_rules(rules_path),

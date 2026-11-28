@@ -26,6 +26,22 @@ Two entry points, `pybank-import` and `pybank-fetch`. Run either with
 $ uv run pybank-import --config "$config" extract "$statements" > "$outfile"
 ```
 
+The config is TOML, mostly one section per institution. The optional
+`[accounts]` table names the accounts that several importers book to. Each
+key is optional:
+
+```toml
+[accounts]
+bank_fees = "Expenses:Fees:Bank"
+fx_fees = "Expenses:Fees:ForeignExchange"  # The spread of a conversion.
+opening_balances = "Equity:Opening-Balances"
+withholding_tax = "Expenses:Taxes:Withholding"
+```
+
+`[ibkr]` needs `cash` and `securities`. `[ibkr]`, `[schwab.brokerage]` and
+`[schwab.eac]` take `withholding_tax` from `[accounts]` unless they name
+their own.
+
 # Development
 
 ```bash

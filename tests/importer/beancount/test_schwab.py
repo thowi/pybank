@@ -16,9 +16,12 @@ from pybank.importer.beancount import (
     schwab,
 )
 
-BROKERAGE = schwab.BrokerageAccounts(cash="Assets:Broker:Cash")
+BROKERAGE = schwab.BrokerageAccounts(cash="Assets:Broker:Cash", withholding_tax="Expenses:Tax")
 EAC = schwab.EacAccounts(
-    cash="Assets:Awards:Cash", securities="Assets:Awards:Shares", vest="Income:Vest"
+    cash="Assets:Awards:Cash",
+    securities="Assets:Awards:Shares",
+    vest="Income:Vest",
+    withholding_tax="Expenses:Tax",
 )
 
 _BROKERAGE_HEADER = (

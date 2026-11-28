@@ -5,16 +5,18 @@ from beancount.core import amount, data, flags, prices
 from beangulp import extract
 
 from pybank.importer.beancount import (
-    BANK_FEES,
     CATEGORY_SOURCE_SUGGESTED,
     IN_TRANSIT,
     META_CONVERSION_ID,
     UNCATEGORIZED,
+    SharedAccounts,
     postfinance,
     qif,
     routing,
     transfer_matcher,
 )
+
+SHARED = SharedAccounts()
 
 CHECKING = "Assets:Bank:Checking"
 SAVINGS = "Assets:Other:Savings"
@@ -326,7 +328,7 @@ def test_clearing_postings_a_fee_apart_need_an_answer():
 
 def _book(answers, entries, existing=()):
     groups = [("statement.csv", entries, CHECKING, postfinance.CheckingImporter({}))]
-    return transfer_matcher.book(answers, groups, list(existing))[0][1]
+    return transfer_matcher.book(answers, SHARED, groups, list(existing))[0][1]
 
 
 def test_a_confirmed_pair_books_both_legs_to_the_clearing_account():
@@ -359,7 +361,7 @@ def test_a_confirmed_pair_books_the_fee_on_the_receiving_leg():
 
     assert [(p.account, p.units) for p in received.postings[1:]] == [
         (IN_TRANSIT, amount.Amount(data.Decimal("-100"), "CHF")),
-        (BANK_FEES, amount.Amount(data.Decimal("2"), "CHF")),
+        (SHARED.bank_fees, amount.Amount(data.Decimal("2"), "CHF")),
     ]
 
 
@@ -388,7 +390,7 @@ def test_a_fee_pair_with_two_known_legs_books_unasked():
 
     _, received = _book({}, entries)
 
-    assert received.postings[2].account == BANK_FEES
+    assert received.postings[2].account == SHARED.bank_fees
 
 
 @pytest.mark.parametrize(

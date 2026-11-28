@@ -8,17 +8,18 @@ from beancount.parser import printer
 from beangulp import exceptions, extract
 
 from pybank.importer.beancount import (
-    BANK_FEES,
     CATEGORY_SOURCE_STATEMENT,
-    FX_FEES,
     IN_TRANSIT,
     UNCATEGORIZED,
+    SharedAccounts,
     identity,
     qif,
     routing,
     transfer_matcher,
     wise,
 )
+
+SHARED = SharedAccounts()
 
 ACCOUNTS = {"EUR": "Assets:Wise:EUR", "USD": "Assets:Wise:USD"}
 
@@ -78,7 +79,7 @@ def _write(tmp_path, name, content):
 
 @pytest.fixture
 def importer():
-    return wise.Importer(ACCOUNTS)
+    return wise.Importer(ACCOUNTS, SHARED)
 
 
 @pytest.fixture
@@ -125,7 +126,7 @@ def test_the_account_follows_the_currency(importer, eur_path, usd_path):
 
 
 def test_an_unconfigured_currency_names_it(eur_path):
-    importer = wise.Importer({"USD": "Assets:Wise:USD"})
+    importer = wise.Importer({"USD": "Assets:Wise:USD"}, SHARED)
 
     # The file is still ours. Only the config falls short.
     assert importer.identify(eur_path)
@@ -136,8 +137,8 @@ def test_an_unconfigured_currency_names_it(eur_path):
 def test_contra_accounts_follow_the_row_type(importer, eur_path):
     txns = _by_id(importer.extract(eur_path, []))
 
-    assert txns["FEE-TRANSFER-300"].postings[1].account == BANK_FEES
-    assert txns["FEE-BALANCE-100"].postings[1].account == FX_FEES
+    assert txns["FEE-TRANSFER-300"].postings[1].account == SHARED.bank_fees
+    assert txns["FEE-BALANCE-100"].postings[1].account == SHARED.fx_fees
     assert txns["BALANCE-100"].postings[1].account == IN_TRANSIT
     assert txns["CARD-200"].postings[1].account == UNCATEGORIZED
     assert txns["TRANSFER-050"].postings[1].account == UNCATEGORIZED
@@ -195,7 +196,7 @@ def test_the_legacy_export_yields_the_same_import_ids(importer, eur_path, legacy
     legacy = _by_id(importer.extract(legacy_path, []))
 
     assert set(legacy) == {"BALANCE-100", "FEE-BALANCE-100", "TRANSFER-050"}
-    assert legacy["FEE-BALANCE-100"].postings[1].account == FX_FEES
+    assert legacy["FEE-BALANCE-100"].postings[1].account == SHARED.fx_fees
     for wise_id, txn in legacy.items():
         assert current[txn.meta[identity.META_KEY]] == wise_id
 
@@ -238,7 +239,9 @@ def test_extracted_directives_load(tmp_path, importer, eur_path, usd_path):
 
     ledger = tmp_path / "ledger.beancount"
     with ledger.open("w") as out:
-        for account in sorted([*ACCOUNTS.values(), IN_TRANSIT, UNCATEGORIZED, BANK_FEES, FX_FEES]):
+        for account in sorted(
+            [*ACCOUNTS.values(), IN_TRANSIT, UNCATEGORIZED, SHARED.bank_fees, SHARED.fx_fees]
+        ):
             out.write(f"2024-01-01 open {account}\n")
         printer.print_entries(data.sorted(entries), file=out)
 

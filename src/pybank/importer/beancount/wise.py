@@ -17,14 +17,13 @@ from beangulp import exceptions
 
 from ... import csvfile, text
 from . import (
-    BANK_FEES,
     CATEGORY_SOURCE_STATEMENT,
-    FX_FEES,
     IN_TRANSIT,
     META_BANK_TYPE,
     META_CONVERSION_ID,
     META_COUNTERPARTY_ACCOUNT,
     UNCATEGORIZED,
+    SharedAccounts,
     identity,
     qif,
     routing,
@@ -130,12 +129,12 @@ def _check_fees_split(rows: list[dict[str, str]]) -> None:
             )
 
 
-def _parse_row(row: dict[str, str], conversions: set[str]) -> _Row:
+def _parse_row(row: dict[str, str], conversions: set[str], shared: SharedAccounts) -> _Row:
     currency = row[_CURRENCY_COL]
     wise_id = _wise_id(row)
     if wise_id.startswith(_FEE_PREFIX):
         parent = wise_id.removeprefix(_FEE_PREFIX)
-        contra = FX_FEES if parent in conversions else BANK_FEES
+        contra = shared.fx_fees if parent in conversions else shared.bank_fees
     elif _is_conversion(row):
         contra = IN_TRANSIT
     else:
@@ -170,8 +169,9 @@ class Importer(beangulp.Importer):
     `conversion-id`, by which the transfer matcher pairs them.
     """
 
-    def __init__(self, accounts: Mapping[str, data.Account]):
+    def __init__(self, accounts: Mapping[str, data.Account], shared: SharedAccounts):
         self._accounts = dict(accounts)
+        self._shared = shared
 
     def identify(self, filepath: str) -> bool:
         if not filepath.lower().endswith(".csv"):
@@ -193,7 +193,7 @@ class Importer(beangulp.Importer):
         # import a second time next to the split ones.
         _check_fees_split(rows)
         conversions = {row[_ID_COL] for row in rows if _is_conversion(row)}
-        parsed = [_parse_row(row, conversions) for row in rows]
+        parsed = [_parse_row(row, conversions, self._shared) for row in rows]
         # One Wise ID can occur twice in a file, a transfer sent and refunded,
         # but never on the same date with the same amount.
         ids = identity.import_ids(

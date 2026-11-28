@@ -118,8 +118,9 @@ class Accounts(NamedTuple):
     """An account where transactions book."""
 
     # A prefix: The ledger appends the currency, like IBKR's balances.
-    cash: str = "Assets:IBKR:Cash"
-    securities: str = "Assets:IBKR:Securities"
+    cash: str
+    securities: str
+    withholding_tax: str
     dividends: str = "Income:IBKR:Dividends"
     interest: str = "Income:IBKR:Interest"
     pnl: str = "Income:IBKR:PnL"
@@ -128,7 +129,6 @@ class Accounts(NamedTuple):
     interest_paid: str = "Expenses:IBKR:Interest"
     transaction_tax: str = "Expenses:IBKR:TransactionTax"
     sales_tax: str = "Expenses:IBKR:SalesTax"
-    withholding_tax: str = "Expenses:Taxes:Withholding"
     # Takes the sub-cent residual of a conversion, and nothing else.
     rounding: str = "Equity:Rounding"
 
@@ -148,8 +148,6 @@ _CASH_CONTRA = {
     enums.CashAction.ADVISORFEES: "fees",
     enums.CashAction.COMMADJ: "commissions",
 }
-
-DEFAULT_ACCOUNTS = Accounts()
 
 
 # `ibflex` 1.1 declares no `cost` and no `openDateTime` on its own TransferLot,
@@ -444,7 +442,7 @@ class Importer(beangulp.Importer):
     and the default booking rejects a reduction that spans two lots.
     """
 
-    def __init__(self, accounts: Accounts = DEFAULT_ACCOUNTS):
+    def __init__(self, accounts: Accounts):
         self._accounts = accounts
 
     def identify(self, filepath: str) -> bool:

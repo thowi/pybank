@@ -392,7 +392,13 @@ def _write(tmp_path, name, content):
 
 @pytest.fixture
 def importer():
-    return ibkr.Importer()
+    return ibkr.Importer(
+        ibkr.Accounts(
+            cash="Assets:IBKR:Cash",
+            securities=SECURITIES,
+            withholding_tax="Expenses:Taxes:Withholding",
+        )
+    )
 
 
 @pytest.fixture

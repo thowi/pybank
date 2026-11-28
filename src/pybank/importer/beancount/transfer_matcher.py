@@ -28,7 +28,7 @@ from typing import NamedTuple
 from beancount.core import account_types, amount, data, flags, prices
 from beangulp import extract
 
-from . import BANK_FEES, IN_TRANSIT, META_CONVERSION_ID, UNCATEGORIZED, identity, qif, routing
+from . import IN_TRANSIT, META_CONVERSION_ID, UNCATEGORIZED, SharedAccounts, identity, qif, routing
 from .hooks import Group, open_slot
 
 CATEGORY_SOURCE_PAIR = "pair"
@@ -347,7 +347,9 @@ def save_answer(path: str, pair: Pair, confirmed: bool) -> None:
         f.write(f"\n[[pair]]\nlegs = {legs}\nconfirmed = {str(confirmed).lower()}\n")
 
 
-def _booked_pair(pair: Pair, source: str) -> tuple[data.Transaction, data.Transaction]:
+def _booked_pair(
+    pair: Pair, source: str, bank_fees: data.Account
+) -> tuple[data.Transaction, data.Transaction]:
     """Returns both legs, booked through the clearing account."""
     sender, receiver = (_cleared(leg.txn, source) for leg in pair)
     sent, received = pair.sender.units, pair.receiver.units
@@ -366,7 +368,7 @@ def _booked_pair(pair: Pair, source: str) -> tuple[data.Transaction, data.Transa
         # the clearing account, where `unpaired` reports it.
         contra = receiver.postings[1]._replace(units=sent)
         fee = amount.Amount(-sent.number - received.number, sent.currency)
-        fee_posting = data.Posting(BANK_FEES, fee, None, None, None, None)
+        fee_posting = data.Posting(bank_fees, fee, None, None, None, None)
         receiver = receiver._replace(postings=[receiver.postings[0], contra, fee_posting])
     return sender, receiver
 
@@ -392,12 +394,14 @@ def _confirmed(answers: Answers, legs: dict[str, Leg]) -> list[Pair]:
     return result
 
 
-def book(answers: Answers, extracted: list[Group], existing: data.Entries) -> list[Group]:
+def book(
+    answers: Answers, shared: SharedAccounts, extracted: list[Group], existing: data.Entries
+) -> list[Group]:
     """Books every confirmed pair, and every unanswered one `books_unasked`.
 
     Both go through `IN_TRANSIT`, and a bank fee between the legs books to
-    `BANK_FEES`. The `category-source` of a booked leg tells the two apart, so
-    the pairs no one confirmed can be listed for review.
+    `shared.bank_fees`. The `category-source` of a booked leg tells the two
+    apart, so the pairs no one confirmed can be listed for review.
 
     Run it after `transfer_hints.book`, for the same reason that one runs
     after `qif_sidecar.donate`.
@@ -419,7 +423,7 @@ def book(answers: Answers, extracted: list[Group], existing: data.Entries) -> li
     replaced: dict[int, data.Transaction] = {}
     for pairs, source in ((sure, CATEGORY_SOURCE_AUTO), (confirmed, CATEGORY_SOURCE_PAIR)):
         for pair in pairs:
-            for leg, booked in zip(pair, _booked_pair(pair, source), strict=True):
+            for leg, booked in zip(pair, _booked_pair(pair, source, shared.bank_fees), strict=True):
                 replaced[id(leg.txn)] = booked
     logger.info("Booked %d confirmed transfer pairs.", len(confirmed))
     logger.info("Booked %d transfer pairs unasked.", len(sure))

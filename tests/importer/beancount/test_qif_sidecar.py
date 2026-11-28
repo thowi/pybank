@@ -3,12 +3,14 @@ import datetime
 from beancount.core import amount, data, flags
 
 from pybank.importer.beancount import (
-    OPENING_BALANCES,
     UNCATEGORIZED,
+    SharedAccounts,
     postfinance,
     qif,
     qif_sidecar,
 )
+
+SHARED = SharedAccounts()
 
 CHECKING = "Assets:Bank:Checking"
 DINING = "Expenses:Dining"
@@ -46,9 +48,14 @@ def _donate(statements, exports):
     """Runs the hook over one statement file and one export file."""
     groups = [
         ("statement.csv", statements, CHECKING, postfinance.CheckingImporter({})),
-        ("export.qif", exports, CHECKING, qif.Importer({CHECKING: qif.Target(CHECKING, CHF)})),
+        (
+            "export.qif",
+            exports,
+            CHECKING,
+            qif.Importer({CHECKING: qif.Target(CHECKING, CHF)}, SHARED),
+        ),
     ]
-    result = qif_sidecar.donate(groups, [])
+    result = qif_sidecar.donate(SHARED, groups, [])
     return result[0][1], result[1][1]
 
 
@@ -197,7 +204,7 @@ def test_a_split_hands_over_every_leg():
 
 def test_an_opening_balance_does_not_fold_into_a_deposit_of_the_same_amount():
     deposit = _statement("500")
-    opening = _exported("500", category=OPENING_BALANCES)
+    opening = _exported("500", category=SHARED.opening_balances)
 
     statements, exports = _donate([deposit], [opening])
 
@@ -208,10 +215,15 @@ def test_an_opening_balance_does_not_fold_into_a_deposit_of_the_same_amount():
 def test_an_export_imported_on_its_own_is_left_alone():
     exports = [_exported()]
     groups = [
-        ("export.qif", exports, CHECKING, qif.Importer({CHECKING: qif.Target(CHECKING, CHF)}))
+        (
+            "export.qif",
+            exports,
+            CHECKING,
+            qif.Importer({CHECKING: qif.Target(CHECKING, CHF)}, SHARED),
+        )
     ]
 
-    assert qif_sidecar.donate(groups, []) == groups
+    assert qif_sidecar.donate(SHARED, groups, []) == groups
 
 
 def test_a_categorized_statement_transaction_is_not_a_slot():

@@ -84,7 +84,7 @@ match nothing exactly, and need one leg to be a known transfer, because
 between two purchases they are mostly chance. In two currencies the implied
 rate has to lie near the market rate. In one currency, the receiver may get
 up to 0.5% less, or up to 10 on a small amount. Booking puts that gap on
-`Expenses:Fees:Bank`.
+the `bank_fees` account of `[accounts]`, `Expenses:Fees:Bank` by default.
 
 The two legs of a conversion share a `conversion-id`: Wise's transaction ID,
 or the second a Revolut exchange completed. They pair with each other before

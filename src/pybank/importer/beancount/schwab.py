@@ -92,10 +92,10 @@ class BrokerageAccounts(NamedTuple):
     """Where a brokerage account's rows book."""
 
     cash: str
+    withholding_tax: str
     dividends: str = "Income:Schwab:Dividends"
     fees: str = "Expenses:Schwab:Fees"
     interest: str = "Income:Schwab:Interest"
-    withholding_tax: str = "Expenses:Taxes:Withholding"
 
 
 class EacAccounts(NamedTuple):
@@ -105,10 +105,10 @@ class EacAccounts(NamedTuple):
     securities: str
     # The other side of a vest: The income that the shares arrived as.
     vest: str
+    withholding_tax: str
     dividends: str = "Income:Schwab:Dividends"
     fees: str = "Expenses:Schwab:Fees"
     pnl: str = "Income:Schwab:PnL"
-    withholding_tax: str = "Expenses:Taxes:Withholding"
 
 
 class _Group(NamedTuple):

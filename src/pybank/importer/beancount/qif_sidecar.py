@@ -12,7 +12,7 @@ import re
 
 from beancount.core import data
 
-from . import OPENING_BALANCES, UNCATEGORIZED, postfinance, qif
+from . import UNCATEGORIZED, SharedAccounts, postfinance, qif
 from .hooks import Group, open_slot
 
 # How far apart the two sources may date the same transaction.
@@ -103,7 +103,8 @@ class _Statements:
     A row pairs with the nearest one inside `_WINDOW` that no other row took.
     """
 
-    def __init__(self, groups: list[Group]):
+    def __init__(self, groups: list[Group], opening_balances: data.Account):
+        self._opening_balances = opening_balances
         self._slots: dict[tuple[data.Account, data.Amount], list[_Slot]] = {}
         self._claimed: set[tuple[int, int]] = set()
         for _filepath, entries, _account, _importer in groups:
@@ -119,7 +120,7 @@ class _Statements:
         """Hands the row to the statement that repeats it. True if one did."""
         # An opening balance is no statement row. A deposit of the same amount
         # nearby would take its equity contra and hide a real transfer.
-        if any(posting.account == OPENING_BALANCES for posting in exported.postings[1:]):
+        if any(posting.account == self._opening_balances for posting in exported.postings[1:]):
             return False
         # The QIF importer books the account first and the legs after it.
         booked = exported.postings[0]
@@ -162,7 +163,7 @@ def _dates(entry: data.Transaction) -> list[datetime.date]:
     return dates
 
 
-def donate(extracted: list[Group], existing: data.Entries) -> list[Group]:
+def donate(shared: SharedAccounts, extracted: list[Group], existing: data.Entries) -> list[Group]:
     """Drops every exported transaction a statement already covers.
 
     That statement takes the dropped row's category and note.
@@ -172,7 +173,7 @@ def donate(extracted: list[Group], existing: data.Entries) -> list[Group]:
     statements = [group for group in extracted if not isinstance(group[3], qif.Importer)]
     if len(statements) == len(extracted):
         return extracted
-    index = _Statements(statements)
+    index = _Statements(statements, shared.opening_balances)
 
     result, folded = [], 0
     for group in extracted:

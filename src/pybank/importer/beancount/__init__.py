@@ -1,17 +1,26 @@
 """Beancount importers, run through beangulp."""
 
-BANK_FEES = "Expenses:Fees:Bank"
-
-# The spread of a currency conversion.
-FX_FEES = "Expenses:Fees:ForeignExchange"
+from typing import NamedTuple
 
 # Clearing account for transfers.
 IN_TRANSIT = "Assets:Transfers:InTransit"
 
-OPENING_BALANCES = "Equity:Opening-Balances"
-
 # Contra account during import time. Categorization replaces it later.
 UNCATEGORIZED = "Expenses:Uncategorized"
+
+
+class SharedAccounts(NamedTuple):
+    """The accounts that several importers and hooks book to.
+
+    The config's `[accounts]` table overrides each one.
+    """
+
+    bank_fees: str = "Expenses:Fees:Bank"
+    # The spread of a currency conversion.
+    fx_fees: str = "Expenses:Fees:ForeignExchange"
+    opening_balances: str = "Equity:Opening-Balances"
+    withholding_tax: str = "Expenses:Taxes:Withholding"
+
 
 # The statement's own columns decided where a row went, not a person or a hint.
 CATEGORY_SOURCE_STATEMENT = "statement"
