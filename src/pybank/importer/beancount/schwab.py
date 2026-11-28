@@ -10,6 +10,10 @@ Schwab exports one transaction history per account, in one of two shapes:
 Both identify a file by its header and book everything in USD. Neither file
 carries a balance. The caller names every account, see `BrokerageAccounts`
 and `EacAccounts`.
+
+An EAC export restates its older rows at the share scale of its export
+date, after any split since. `EacImporter` books each row at the scale of
+its own day instead, and the `splits` hook books the splits in between.
 """
 
 import csv
@@ -18,13 +22,14 @@ import decimal
 import io
 import logging
 import re
+from collections.abc import Mapping
 from typing import NamedTuple
 
 import beangulp
 from beancount.core import amount, data, flags, position
 from beangulp import exceptions
 
-from ... import csvfile, text
+from ... import csvfile, stock_history, text
 from . import CATEGORY_SOURCE_STATEMENT, META_BANK_TYPE, UNCATEGORIZED, identity, qif
 
 # The security that a cash row is about, such as the one paying a dividend.
@@ -64,6 +69,13 @@ _EAC_COLS = {_ACTION, _AMOUNT, _DATE, _DESCRIPTION, _FEES, _QUANTITY, _SYMBOL}
 # The first column of a detail header in the older EAC layout, which repeats
 # that header above each row's details.
 _DETAIL_HEADS = {"awarddate", "type"}
+
+# The first line of the older EAC layout names the time of the export.
+_AS_OF = re.compile(r"as of\b.*?(\d{2}/\d{2}/\d{4})")
+
+# The cells that a split multiplies, and the ones it divides.
+_SHARE_KEYS = (_QUANTITY, _SHARES)
+_PRICE_KEYS = (_SALE_PRICE, _VEST_FMV)
 
 # The footer of the older brokerage layout.
 _TOTAL_ROW = "Transactions Total"
@@ -303,6 +315,39 @@ def _groups(header: list[str], raw: list[list[str]]) -> list[_Group]:
     return groups
 
 
+def _as_of(filepath: str) -> datetime.date | None:
+    """Returns the export date that the older layout names in its first line."""
+    first = csvfile.read_text(filepath).partition("\n")[0]
+    match = _AS_OF.search(first)
+    return _date(match.group(1)) if match else None
+
+
+def _priced(group: _Group) -> tuple[datetime.date, decimal.Decimal] | None:
+    """Returns a price of the row's shares and its day, if the row has one."""
+    row = group.row
+    for detail in group.details:
+        if row[_ACTION] == _DEPOSIT and _number(detail.get(_VEST_FMV)):
+            day = _date(detail[_VEST_DATE]) if detail.get(_VEST_DATE) else _date(row[_DATE])
+            return day, _number(detail[_VEST_FMV])
+        if row[_ACTION] == _SALE and _number(detail.get(_SALE_PRICE)):
+            return _date(row[_DATE]), _number(detail[_SALE_PRICE])
+    return None
+
+
+def _rescaled(values: dict[str, str], factor: decimal.Decimal) -> dict[str, str]:
+    """Returns a row with its shares divided and its prices multiplied."""
+    result = dict(values)
+    for keys, op in (
+        (_SHARE_KEYS, decimal.Decimal.__truediv__),
+        (_PRICE_KEYS, decimal.Decimal.__mul__),
+    ):
+        for key in keys:
+            number = _number(values.get(key))
+            if number is not None:
+                result[key] = str(op(number, factor))
+    return result
+
+
 def _lot_spec(detail: dict[str, str]) -> position.CostSpec:
     """Returns the spec that picks a detail row's lot by its vest date."""
     # The vest date rather than the FMV, since Schwab restates the FMV of a
@@ -324,6 +369,14 @@ class EacImporter(beangulp.Importer):
     Reads both layouts: The older one, where each row's details follow under
     a header of their own, and the newer one with a single wide header.
 
+    Each row books at the share scale of its own day. A price check finds
+    the factor that the export restated a row by: The row's vest FMV or sale
+    price against the close as traded that day, from `histories`. A row
+    with no price takes the factor of the splits up to the export date, which
+    the older layout names. The newer one does not, so its newest row stands
+    in. A row whose price fits no factor is booked at that export scale too, and
+    logged. A price that contradicts a named export date is logged too.
+
     A vest deposits shares at cost, the vest FMV, against `vest`. A sale
     closes the lots its details name, by vest date, and leaves the gain to
     `pnl`. A journal moves cash or shares out of the account, and stays
@@ -333,8 +386,10 @@ class EacImporter(beangulp.Importer):
     apart by nothing else.
     """
 
-    def __init__(self, accounts: EacAccounts):
+    def __init__(self, accounts: EacAccounts, histories: Mapping[str, stock_history.History]):
+        """`histories` is what `stock_history.load` returns."""
         self._accounts = accounts
+        self._histories = histories
 
     def identify(self, filepath: str) -> bool:
         return _identify(filepath, _EAC_COLS)
@@ -345,6 +400,16 @@ class EacImporter(beangulp.Importer):
     def extract(self, filepath: str, existing: data.Entries) -> data.Entries:
         groups = _groups(*_table(filepath))
         dates = [_date(group.row[_DATE]) for group in groups]
+        symbols = {group.row.get(_SYMBOL, "") for group in groups} - {""}
+        for symbol in sorted(symbols - set(self._histories)):
+            logger.warning(
+                "Schwab %s: No stock history cached. Rows are booked as exported, "
+                "across any split. Run fetch-stocks first.",
+                symbol,
+            )
+        named = _as_of(filepath)
+        as_of = named or self._export_day(groups, dates)
+        groups = [self._own_scale(group, date, as_of, named) for date, group in zip(dates, groups)]
         ids = identity.import_ids(
             [_id_fields("eac", date, group.row) for date, group in zip(dates, groups)]
         )
@@ -360,6 +425,64 @@ class EacImporter(beangulp.Importer):
 
     def deduplicate(self, entries: data.Entries, existing: data.Entries) -> None:
         identity.mark_duplicates(entries, existing)
+
+    def _export_day(self, groups: list[_Group], dates: list[datetime.date]) -> datetime.date:
+        """Returns the newest row date, or a later split that a price shows."""
+        result = max(dates, default=datetime.date.min)
+        # A priced row restated through a split proves the export came after it.
+        for group in groups:
+            history = self._histories.get(group.row.get(_SYMBOL, ""))
+            priced = _priced(group)
+            if history is None or priced is None:
+                continue
+            found = stock_history.scale(history, *priced)
+            for split in stock_history.visible_splits(history):
+                if (
+                    split.date > priced[0]
+                    and stock_history.factor(history, priced[0], split.date) == found
+                ):
+                    result = max(result, split.date)
+        return result
+
+    def _own_scale(
+        self,
+        group: _Group,
+        date: datetime.date,
+        as_of: datetime.date,
+        named: datetime.date | None,
+    ) -> _Group:
+        """Returns the row and its details at the share scale of `date`."""
+        symbol = group.row.get(_SYMBOL, "")
+        history = self._histories.get(symbol)
+        if history is None:
+            return group
+        expected = stock_history.factor(history, date, as_of)
+        priced = _priced(group)
+        found = stock_history.scale(history, *priced) if priced else expected
+        if found is None:
+            logger.warning(
+                "Schwab %s %s on %s: The price fits no split scale, or no close is cached "
+                "near that day. Booking it at x%s.",
+                group.row[_ACTION],
+                symbol,
+                date,
+                expected,
+            )
+            found = expected
+        elif named is not None and found != expected:
+            logger.warning(
+                "Schwab %s %s on %s: The price says x%s, the export date x%s. Taking the price.",
+                group.row[_ACTION],
+                symbol,
+                date,
+                found,
+                expected,
+            )
+        if found == 1:
+            return group
+        return _Group(
+            _rescaled(group.row, found), [_rescaled(detail, found) for detail in group.details]
+        )
 
     def _transaction(self, meta: data.Meta, date: datetime.date, group: _Group) -> data.Transaction:
         row = group.row

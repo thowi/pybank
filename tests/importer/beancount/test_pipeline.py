@@ -1,9 +1,10 @@
 import datetime
+import pathlib
 
 import pytest
 from beancount.core import amount, data, flags
 
-from pybank import config
+from pybank import config, stock_history
 from pybank.importer.beancount import (
     UNCATEGORIZED,
     SharedAccounts,
@@ -84,7 +85,7 @@ def _of_type(importers, cls):
 
 
 def test_a_full_config_builds_every_importer(tmp_path):
-    built = pipeline._importers(config.load(_write(tmp_path, FULL_CONFIG)))
+    built = pipeline._importers(config.load(_write(tmp_path, FULL_CONFIG)), {})
 
     assert len(built) == 11
     for cls in (
@@ -106,7 +107,7 @@ def test_a_full_config_builds_every_importer(tmp_path):
 def test_a_missing_section_turns_that_institution_off(tmp_path):
     loaded = config.load(_write(tmp_path, ONE_SECTION))
 
-    built = pipeline._importers(loaded)
+    built = pipeline._importers(loaded, {})
 
     assert len(built) == 1
     assert _of_type(built, postfinance.CheckingImporter)
@@ -115,7 +116,7 @@ def test_a_missing_section_turns_that_institution_off(tmp_path):
 def test_the_configured_account_reaches_the_importer(tmp_path):
     loaded = config.load(_write(tmp_path, ONE_SECTION))
 
-    importer = pipeline._importers(loaded)[0]
+    importer = pipeline._importers(loaded, {})[0]
 
     assert importer._router.account_for("CH00 0000") == "Assets:A"
 
@@ -123,7 +124,7 @@ def test_the_configured_account_reaches_the_importer(tmp_path):
 def test_the_card_table_reaches_the_card_importer(tmp_path):
     loaded = config.load(_write(tmp_path, FULL_CONFIG))
 
-    importer = _of_type(pipeline._importers(loaded), postfinance.CreditCardImporter)[0]
+    importer = _of_type(pipeline._importers(loaded, {}), postfinance.CreditCardImporter)[0]
 
     assert importer._router.account_for("XXXX 0000 Visa") == "Liabilities:Bank:Card"
 
@@ -133,14 +134,14 @@ def test_a_currency_app_without_accounts_is_reported(tmp_path, section):
     loaded = config.load(_write(tmp_path, f"[{section}]\n"))
 
     with pytest.raises(routing.ConfigError, match=rf"\[{section}\.accounts\]"):
-        pipeline._importers(loaded)
+        pipeline._importers(loaded, {})
 
 
 def test_a_bare_account_name_where_a_table_belongs_is_reported(tmp_path):
     loaded = config.load(_write(tmp_path, '[postfinance]\nchecking = "Assets:A"\n'))
 
     with pytest.raises(routing.ConfigError, match=r"postfinance\.checking"):
-        pipeline._importers(loaded)
+        pipeline._importers(loaded, {})
 
 
 IBKR_SECTION = '[ibkr]\ncash = "Assets:Broker:Cash"\nsecurities = "Assets:Broker:Securities"\n'
@@ -149,7 +150,7 @@ IBKR_SECTION = '[ibkr]\ncash = "Assets:Broker:Cash"\nsecurities = "Assets:Broker
 def test_ibkr_overrides_only_what_the_config_names(tmp_path):
     loaded = config.load(_write(tmp_path, IBKR_SECTION))
 
-    importer = pipeline._importers(loaded)[0]
+    importer = pipeline._importers(loaded, {})[0]
 
     assert importer.account("ignored.xml") == "Assets:Broker:Cash"
     assert importer._accounts.dividends == ibkr.Accounts._field_defaults["dividends"]
@@ -163,7 +164,7 @@ def test_a_section_withholding_tax_wins_over_the_accounts_table(tmp_path):
         + 'withholding_tax = "Expenses:Tax:Own"\n\n'
         + '[schwab.brokerage]\ncash = "Assets:Broker2:Cash"\n'
     )
-    built = pipeline._importers(config.load(_write(tmp_path, content)))
+    built = pipeline._importers(config.load(_write(tmp_path, content)), {})
 
     (broker,) = _of_type(built, ibkr.Importer)
     (brokerage,) = _of_type(built, schwab.BrokerageImporter)
@@ -175,13 +176,13 @@ def test_ibkr_without_securities_is_reported(tmp_path):
     loaded = config.load(_write(tmp_path, '[ibkr]\ncash = "Assets:Broker:Cash"\n'))
 
     with pytest.raises(routing.ConfigError, match="securities"):
-        pipeline._importers(loaded)
+        pipeline._importers(loaded, {})
 
 
 def test_qif_targets_become_account_and_currency(tmp_path):
     loaded = config.load(_write(tmp_path, FULL_CONFIG))
 
-    importer = _of_type(pipeline._importers(loaded), qif.Importer)[0]
+    importer = _of_type(pipeline._importers(loaded, {}), qif.Importer)[0]
 
     assert importer._targets == {"Old Checking": qif.Target("Assets:Bank:Checking", "CHF")}
     assert importer._categories == {"Odd Label": "Expenses:Other"}
@@ -216,7 +217,7 @@ def _row(contra, flag):
 
 def test_the_hooks_keep_one_copy_of_a_hinted_row_the_export_also_holds(tmp_path):
     loaded = config.load(_write(tmp_path, OVERLAP_CONFIG))
-    card, export = pipeline._importers(loaded)
+    card, export = pipeline._importers(loaded, {})
     groups = [
         ("card.csv", [_row(UNCATEGORIZED, flags.FLAG_WARNING)], "Liabilities:Bank:Card", card),
         (
@@ -228,7 +229,7 @@ def test_the_hooks_keep_one_copy_of_a_hinted_row_the_export_also_holds(tmp_path)
     ]
 
     hooks = pipeline._hooks(
-        SharedAccounts(), config.hints(loaded), {}, [], refunds.Config(), {}, {}
+        {}, set(), SharedAccounts(), config.hints(loaded), {}, [], refunds.Config(), {}, {}
     )
     for hook in hooks:
         groups = hook(groups, [])
@@ -277,25 +278,25 @@ def test_an_unknown_accounts_key_is_reported(tmp_path):
     loaded = config.load(_write(tmp_path, '[accounts]\nnonsense = "Assets:A"\n' + ONE_SECTION))
 
     with pytest.raises(routing.ConfigError, match=r"\[accounts\]"):
-        pipeline._importers(loaded)
+        pipeline._importers(loaded, {})
 
 
 def test_an_empty_config_is_an_error_rather_than_a_silent_no_op(tmp_path):
     with pytest.raises(routing.ConfigError, match="No importers"):
-        pipeline._importers(config.load(_write(tmp_path, "")))
+        pipeline._importers(config.load(_write(tmp_path, "")), {})
 
 
 def test_a_misspelled_section_is_reported_rather_than_ignored(tmp_path):
     loaded = config.load(_write(tmp_path, '[postfinanace]\nchecking = "Assets:A"\n'))
 
     with pytest.raises(routing.ConfigError, match="postfinanace"):
-        pipeline._importers(loaded)
+        pipeline._importers(loaded, {})
 
 
 def test_see_targets_become_account_and_currency(tmp_path):
     loaded = config.load(_write(tmp_path, FULL_CONFIG))
 
-    (importer,) = _of_type(pipeline._importers(loaded), see.Importer)
+    (importer,) = _of_type(pipeline._importers(loaded, {}), see.Importer)
 
     assert importer._targets == {"Old Savings": qif.Target("Assets:Bank:Savings", "EUR")}
 
@@ -305,18 +306,18 @@ def test_a_qif_target_missing_its_currency_names_the_target(tmp_path):
     loaded = config.load(_write(tmp_path, content))
 
     with pytest.raises(routing.ConfigError, match="Old Checking"):
-        pipeline._importers(loaded)
+        pipeline._importers(loaded, {})
 
 
 def test_an_unknown_ibkr_key_is_reported(tmp_path):
     loaded = config.load(_write(tmp_path, IBKR_SECTION + 'nonsense = "Assets:A"\n'))
 
     with pytest.raises(routing.ConfigError, match="ibkr"):
-        pipeline._importers(loaded)
+        pipeline._importers(loaded, {})
 
 
 def test_schwab_accounts_reach_each_importer(tmp_path):
-    built = pipeline._importers(config.load(_write(tmp_path, FULL_CONFIG)))
+    built = pipeline._importers(config.load(_write(tmp_path, FULL_CONFIG)), {})
 
     (eac,) = _of_type(built, schwab.EacImporter)
     assert eac._accounts.vest == "Income:Vest"
@@ -337,11 +338,23 @@ def test_a_bad_schwab_section_is_reported(tmp_path, content, match):
     loaded = config.load(_write(tmp_path, content))
 
     with pytest.raises(routing.ConfigError, match=match):
-        pipeline._importers(loaded)
+        pipeline._importers(loaded, {})
+
+
+def test_the_stock_histories_reach_the_eac_importer_and_the_splits_hook(tmp_path):
+    path = _write(tmp_path, FULL_CONFIG)
+    history = stock_history.History(closes={}, currency="USD", splits=[], ticker="ABCD")
+    stock_history.save(pathlib.Path(config.stock_history_path(path)), {"ABCD": history})
+
+    run = pipeline.ingest(path)
+
+    (eac,) = _of_type(run.importers, schwab.EacImporter)
+    assert eac._histories == {"ABCD": history}
+    assert run.hooks[0].args == ({"ABCD": history}, {"Assets:Awards:Shares"})
 
 
 def test_ingest_wires_every_importer_and_hook(tmp_path):
     run = pipeline.ingest(_write(tmp_path, FULL_CONFIG))
 
     assert len(run.importers) == 11
-    assert len(run.hooks) == 6
+    assert len(run.hooks) == 7

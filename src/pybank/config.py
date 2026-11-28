@@ -6,8 +6,9 @@ it holds the categorization rules and the `[refunds]` table. Each reader
 returns records, or raises `routing.ConfigError` with a message that says what
 to fix.
 
-The answers, the rules and the model's suggestions live next to the config
-file. The `*_path` functions name them, from the config file's path.
+The answers, the rules, the stock histories and the model's suggestions
+live next to the config file. The `*_path` functions name them, from the
+config file's path.
 """
 
 import datetime
@@ -32,6 +33,9 @@ _RULES_FILE = "rules.toml"
 
 _RULE_KEYS = {"account", "book", "from", "labels", "text", "until"}
 
+# The splits and closes of held stocks, which `fetch-stocks` writes.
+_STOCK_HISTORY_FILE = "stock-history.json"
+
 # The model's suggestions, kept so a rerun does not pay for them again.
 _SUGGESTIONS_FILE = "category-suggestions.jsonl"
 
@@ -46,6 +50,10 @@ def category_answers_path(config_path: str) -> str:
 
 def rules_path(config_path: str) -> str:
     return os.path.join(os.path.dirname(config_path), _RULES_FILE)
+
+
+def stock_history_path(config_path: str) -> str:
+    return os.path.join(os.path.dirname(config_path), _STOCK_HISTORY_FILE)
 
 
 def suggestions_path(config_path: str) -> str:

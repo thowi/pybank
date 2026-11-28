@@ -8,6 +8,7 @@ to the network, so an import gives the same result each run.
 - `fetch` gets the history of one ticker from Yahoo Finance.
 - `refresh` fetches the history of each ticker into a cache.
 - `load` and `save` read and write the cache file.
+- `visible_splits`, `factor` and `scale` tell the scale that a price is at.
 """
 
 import datetime
@@ -27,6 +28,13 @@ _PLACES = decimal.Decimal("1e-4")
 
 _TIMEOUT_SECONDS = 30
 
+# How far a price may stray from the close it is checked against. A split
+# with a ratio inside this band cannot be told from a day's price spread.
+_TOLERANCE = decimal.Decimal("1.25")
+
+# How many days back a check looks for a close, to step over holidays.
+_CLOSE_DAYS = 7
+
 
 class Split(NamedTuple):
     """From `date` on, `denominator` old shares are `numerator` new shares."""
@@ -35,6 +43,10 @@ class Split(NamedTuple):
     date: datetime.date
     numerator: int
     denominator: int
+
+    @property
+    def ratio(self) -> decimal.Decimal:
+        return decimal.Decimal(self.numerator) / decimal.Decimal(self.denominator)
 
 
 class History(NamedTuple):
@@ -150,3 +162,45 @@ def save(path: pathlib.Path, histories: dict[str, History]) -> None:
         for symbol, h in sorted(histories.items())
     }
     path.write_text(json.dumps(raw, indent=1) + "\n")
+
+
+def visible_splits(history: History) -> list[Split]:
+    """Returns the splits that change the scale more than a price check sees.
+
+    The others are neither scaled nor booked.
+    """
+    return [s for s in history.splits if not 1 / _TOLERANCE < s.ratio < _TOLERANCE]
+
+
+def factor(history: History, after: datetime.date, until: datetime.date) -> decimal.Decimal:
+    """Returns the ratio of the visible splits after `after`, up to `until`."""
+    result = decimal.Decimal(1)
+    for split in visible_splits(history):
+        if after < split.date <= until:
+            result *= split.ratio
+    return result
+
+
+def scale(history: History, day: datetime.date, price: decimal.Decimal) -> decimal.Decimal | None:
+    """Returns the factor that a later split divided `price` on `day` by.
+
+    The factor is 1 for a price as traded on `day`, or the ratio of the
+    visible splits from `day` up to some later split, for a price restated
+    after them. Returns None if no close is cached near `day`, or if `price`
+    fits no factor.
+    """
+    closes = [
+        history.closes[d]
+        for d in (day - datetime.timedelta(days=k) for k in range(_CLOSE_DAYS))
+        if d in history.closes
+    ]
+    if not closes or not price:
+        return None
+    observed = closes[0] / price
+    candidate = decimal.Decimal(1)
+    candidates = [candidate]
+    for split in visible_splits(history):
+        if split.date > day:
+            candidate *= split.ratio
+            candidates.append(candidate)
+    return next((c for c in candidates if 1 / _TOLERANCE < observed / c < _TOLERANCE), None)

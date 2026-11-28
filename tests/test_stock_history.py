@@ -3,6 +3,7 @@ import decimal
 import json
 import textwrap
 
+import pytest
 from beancount import loader
 
 from pybank import stock_history
@@ -110,3 +111,42 @@ def test_a_saved_history_loads_back(tmp_path):
 
 def test_a_missing_cache_loads_empty(tmp_path):
     assert stock_history.load(tmp_path / "missing.json") == {}
+
+
+# The 4-for-1 split is a real one. The tiny one is the kind of price
+# adjustment that a source can list as a split.
+SPLITS = stock_history.History(
+    closes={datetime.date(2024, 1, 25): D("600"), datetime.date(2024, 4, 2): D("40")},
+    currency="USD",
+    splits=[
+        stock_history.Split(datetime.date(2024, 2, 1), 10027, 10000),
+        stock_history.Split(datetime.date(2024, 3, 1), 4, 1),
+    ],
+    ticker="ABCD",
+)
+
+
+def test_a_ratio_close_to_one_is_no_visible_split():
+    assert [s.date for s in stock_history.visible_splits(SPLITS)] == [datetime.date(2024, 3, 1)]
+
+
+def test_the_factor_counts_the_visible_splits_in_the_range():
+    assert stock_history.factor(SPLITS, datetime.date(2024, 1, 25), datetime.date(2024, 5, 1)) == 4
+    assert stock_history.factor(SPLITS, datetime.date(2024, 3, 1), datetime.date(2024, 5, 1)) == 1
+
+
+@pytest.mark.parametrize(
+    ("day", "price", "expected"),
+    [
+        (datetime.date(2024, 1, 25), D("610"), D(1)),
+        (datetime.date(2024, 1, 25), D("150"), D(4)),
+        # A weekend day takes the close before it.
+        (datetime.date(2024, 1, 27), D("150"), D(4)),
+        (datetime.date(2024, 4, 2), D("41"), D(1)),
+        # No factor fits, and no close is cached near the day.
+        (datetime.date(2024, 1, 25), D("300"), None),
+        (datetime.date(2023, 6, 1), D("150"), None),
+    ],
+)
+def test_scale_finds_the_factor_a_price_was_restated_by(day, price, expected):
+    assert stock_history.scale(SPLITS, day, price) == expected

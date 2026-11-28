@@ -5,10 +5,11 @@ through its `cli`, or through its `importers` and `hooks`.
 """
 
 import functools
+import pathlib
 
 import beangulp
 
-from pybank import config
+from pybank import config, stock_history
 
 from . import (
     SharedAccounts,
@@ -24,6 +25,7 @@ from . import (
     rules,
     schwab,
     see,
+    splits,
     transfer_hints,
     transfer_matcher,
     wise,
@@ -109,10 +111,12 @@ def _revolut(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
     return [revolut.Importer(accounts, shared)]
 
 
-def _schwab(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
+def _schwab(
+    section: dict, shared: SharedAccounts, histories: dict[str, stock_history.History]
+) -> list[beangulp.Importer]:
     kinds = {
         "brokerage": (schwab.BrokerageAccounts, schwab.BrokerageImporter),
-        "eac": (schwab.EacAccounts, schwab.EacImporter),
+        "eac": (schwab.EacAccounts, functools.partial(schwab.EacImporter, histories=histories)),
     }
     unknown = sorted(set(section) - set(kinds))
     if unknown:
@@ -156,7 +160,9 @@ _BUILDERS = {
 }
 
 
-def _importers(loaded: dict) -> list[beangulp.Importer]:
+def _importers(
+    loaded: dict, histories: dict[str, stock_history.History]
+) -> list[beangulp.Importer]:
     """Returns one importer per configured source.
 
     Raises `routing.ConfigError` on a bad section.
@@ -166,7 +172,9 @@ def _importers(loaded: dict) -> list[beangulp.Importer]:
         raise routing.ConfigError(f"Unknown config sections: {', '.join(unknown)}")
     shared = _shared(loaded)
     result = []
-    for name, build in _BUILDERS.items():
+    # Only the Schwab EAC reads the stock histories.
+    builders = {**_BUILDERS, "schwab": functools.partial(_schwab, histories=histories)}
+    for name, build in builders.items():
         if name in loaded:
             result.extend(build(loaded[name], shared))
     if not result:
@@ -176,7 +184,15 @@ def _importers(loaded: dict) -> list[beangulp.Importer]:
     return result
 
 
+def _split_accounts(loaded: dict) -> set[str]:
+    """Returns the accounts whose lots the `splits` hook splits."""
+    securities = loaded.get("schwab", {}).get("eac", {}).get("securities")
+    return {securities} if securities else set()
+
+
 def _hooks(
+    histories: dict[str, stock_history.History],
+    split_accounts: set[str],
     shared: SharedAccounts,
     hints: list[transfer_hints.Hint],
     answers: transfer_matcher.Answers,
@@ -193,8 +209,9 @@ def _hooks(
     # not booked yet, so a rule that matches one of its legs takes it. The
     # refunds run after the rules, so a refund follows its purchase's account.
     # The approved and suggested categories run last, so they book only what
-    # is still open.
+    # is still open. The splits touch no open row, so they can go first.
     return [
+        functools.partial(splits.book, histories, split_accounts),
         functools.partial(qif_sidecar.donate, shared),
         functools.partial(transfer_hints.book, hints),
         functools.partial(transfer_matcher.book, answers, shared),
@@ -211,7 +228,10 @@ def ingest(config_path: str) -> beangulp.Ingest:
     """
     loaded = config.load(config_path)
     rules_path = config.rules_path(config_path)
+    histories = stock_history.load(pathlib.Path(config.stock_history_path(config_path)))
     hooks = _hooks(
+        histories,
+        _split_accounts(loaded),
         _shared(loaded),
         config.hints(loaded),
         transfer_matcher.load_answers(config.answers_path(config_path)),
@@ -220,4 +240,4 @@ def ingest(config_path: str) -> beangulp.Ingest:
         categorize.load_answers(config.category_answers_path(config_path)),
         categorize.load_suggested(config.suggestions_path(config_path)),
     )
-    return beangulp.Ingest(_importers(loaded), hooks=hooks)
+    return beangulp.Ingest(_importers(loaded, histories), hooks=hooks)

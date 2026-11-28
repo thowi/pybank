@@ -7,6 +7,7 @@ from beancount.core import amount, data, flags, position
 from beancount.parser import printer
 from beangulp import exceptions, extract
 
+from pybank import stock_history
 from pybank.importer.beancount import (
     CATEGORY_SOURCE_STATEMENT,
     META_BANK_TYPE,
@@ -109,7 +110,7 @@ def brokerage():
 
 @pytest.fixture
 def eac():
-    return schwab.EacImporter(EAC)
+    return schwab.EacImporter(EAC, {})
 
 
 @pytest.fixture
@@ -279,6 +280,85 @@ def test_a_re_download_is_marked_duplicate(tmp_path, eac):
 
     assert all(entry.meta.get(extract.DUPLICATE) for entry in again)
     assert len({entry.meta[identity.META_KEY] for entry in first}) == len(first)
+
+
+# The 4-for-1 split on 2024-03-01 lies between the 2024-01-25 vest and the
+# export, so this export shows that vest at 4 times the shares and a quarter
+# of the FMV. The share transfer has no price, so the export date scales it.
+HISTORY = stock_history.History(
+    closes={datetime.date(2024, 1, 25): decimal.Decimal(600)},
+    currency="USD",
+    splits=[stock_history.Split(datetime.date(2024, 3, 1), 4, 1)],
+    ticker="ABCD",
+)
+
+EAC_RESTATED_CSV = (
+    '"Transaction Details for Equity Awards Center account as of 10:00 PM ET - 05/01/2024"\n'
+    "Date,Action,Symbol,Description,Quantity,Fees & Commissions,Disbursement Election,Amount\n"
+    "2024/02/10,Journal,ABCD,Share Transfer,4,,,\n"
+    ",Type,Shares,Vest Date\n"
+    ",RS,4,01/25/2024\n"
+    "2024/01/25,Deposit,ABCD,RS,10,,,\n"
+    ",Award Date,Award ID,Vest Date,Vest FMV\n"
+    ",01/01/2022,G1,01/25/2024,$150.00\n"
+)
+
+
+def test_a_restated_row_books_at_the_scale_of_its_own_day(tmp_path):
+    importer = schwab.EacImporter(EAC, {"ABCD": HISTORY})
+
+    entries = importer.extract(_write(tmp_path, "awards.csv", EAC_RESTATED_CSV), [])
+
+    (vest,) = _by_type(entries, "Deposit")
+    (shares,) = _postings(vest, EAC.securities)
+    assert shares.units.number == decimal.Decimal("2.5")
+    assert shares.cost.number == decimal.Decimal(600)
+    (moved,) = _postings(_by_type(entries, "Journal")[0], EAC.securities)
+    assert moved.units.number == -1
+    # The same row from an export made before the split gets the same id.
+    as_traded = schwab.EacImporter(EAC, {}).extract(_write(tmp_path, "before.csv", EAC_OLD_CSV), [])
+    assert vest.meta[identity.META_KEY] in {e.meta[identity.META_KEY] for e in as_traded}
+
+
+def test_a_price_that_contradicts_the_export_date_is_logged(tmp_path, caplog):
+    importer = schwab.EacImporter(EAC, {"ABCD": HISTORY})
+    content = EAC_RESTATED_CSV.replace("05/01/2024", "02/20/2024")
+
+    entries = importer.extract(_write(tmp_path, "awards.csv", content), [])
+
+    (vest,) = _by_type(entries, "Deposit")
+    assert _postings(vest, EAC.securities)[0].units.number == decimal.Decimal("2.5")
+    assert "the export date x1" in caplog.text
+
+
+def test_the_newer_layout_takes_the_export_scale_from_a_restated_price(tmp_path):
+    content = _EAC_NEW_HEADER + (
+        "02/10/2024,Journal,ABCD,Share Transfer,4,,,,,,,,,,\n"
+        f"{_PAD},RS,4,01/25/2024,,G1,,\n"
+        "01/25/2024,Deposit,ABCD,RS,10,,,,,,,,,,\n"
+        f"{_PAD},,,01/25/2024,$150.00,G1,,\n"
+    )
+    importer = schwab.EacImporter(EAC, {"ABCD": HISTORY})
+
+    entries = importer.extract(_write(tmp_path, "awards.csv", content), [])
+
+    (moved,) = _postings(_by_type(entries, "Journal")[0], EAC.securities)
+    assert moved.units.number == -1
+
+
+def test_a_price_that_fits_no_scale_is_logged(tmp_path, caplog):
+    importer = schwab.EacImporter(EAC, {"ABCD": HISTORY})
+    content = EAC_RESTATED_CSV.replace("$150.00", "$300.00")
+
+    importer.extract(_write(tmp_path, "awards.csv", content), [])
+
+    assert "fits no split scale" in caplog.text
+
+
+def test_a_symbol_without_history_is_logged(tmp_path, eac, caplog):
+    eac.extract(_write(tmp_path, "awards.csv", EAC_OLD_CSV), [])
+
+    assert "ABCD: No stock history cached" in caplog.text
 
 
 def test_extracted_directives_load(tmp_path, brokerage, eac):
