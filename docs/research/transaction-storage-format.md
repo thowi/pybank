@@ -661,6 +661,11 @@ Sequencing: See [../plans/README.md](../plans/README.md).
    write ceremony needed (sync self-heals once a write completes). `.gitignore`
    guard in pybank so ledger files cannot land in the public repo. Upgrade
    path: Private git repo later if diff-based review becomes wanted.
+   Update 2026-11: The ledger is in git now. The files stay in the Drive
+   folder. The history lives outside Drive, in `~/Code/ledger.git`, because
+   sync can corrupt a live git folder. The ledger folder holds only a `.git`
+   file that points there. A `git bundle` in Drive is the off-site copy, and
+   it is as new as its last write.
 2. **Storage shape** (decision #3 above). Decided: Plaintext only. Add a
    derived SQLite read model only when a query is actually too slow.
 3. **Chart of accounts.** Partially decided: Per-currency brokerage cash

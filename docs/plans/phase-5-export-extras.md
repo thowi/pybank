@@ -53,4 +53,5 @@ and carry no import-id, so the structure ports, not the code.
 - SQLite read model rebuilt on import, if Fava or bean-query get slow.
 - Budgeting via `Custom` directives (Fava's budget convention).
 - Downstream push to Firefly III or similar.
-- Private git repo for the ledger, if diff-based review becomes wanted.
+- Private git repo for the ledger. Done 2026-11, see
+  [Decision backlog](../research/transaction-storage-format.md#decision-backlog).
