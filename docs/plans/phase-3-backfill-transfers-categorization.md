@@ -413,8 +413,18 @@ matcher pairs cash legs only:
   skips them. A fractional share stays behind in the brokerage account
   (hypothesis: The later dividends there are paid on it).
 
-Open: Book the move through `Assets:Transfers:InTransit`, by hand or by a
-matcher that pairs share legs on symbol, units and lot dates.
+Decided 2026-12-09: Book the move through `Assets:Transfers:InTransit` with
+hand-written rows in `manual.beancount`.
+
+- The hand rows move lots that only the year files hold, so they fail to
+  book during a rebuild. beangulp then drops them before its duplicate
+  check, and the importer wrote them a second time. The hook in
+  `unbooked.py` finds the dropped rows and skips the copies.
+- A matcher for share moves waits until more moves show their row shapes:
+  Crypto tokens, and private shares that unlock after an IPO.
+
+The rebuild of 2026-12-10 has no `bean-check` errors and no shares left in
+the clearing account. Some cash is left there, not yet checked.
 
 ## Categorization v1
 
@@ -1063,9 +1073,16 @@ returns. Scripts: `Ledger-rebuild/refund-match/` (`score2.py`).
   with the marker rows. Add a check to the workflow: Each billing period's
   rows sum to the bill's total. Phase 4 plans the same check after each
   fetch, so build it once for both.
-- **IBKR capital gains.** The yearly totals look wrong, 2025 most of all.
-  Hypothesis: Cash and shares moved into IBKR count as gains. Check
-  against the IBKR realized P&L report.
+- **IBKR capital gains.** Checked 2026-12-10 against the realized gain of
+  each sale in the Flex files. The 2025 total is right, and no cash or
+  share move counts as a gain. Three smaller errors are open:
+  - A 2022 spin-off gives the new shares almost no cost. Their later gain
+    is too high. Hypothesis: The parent's loss is too large because its
+    cost was not split.
+  - Hypothesis: The ledger does not lower the share cost on a Swiss capital
+    repayment, as IBKR does. Gains in CHF are then too low.
+  - A 2023 corporate action books a gain in HKD that the Flex file does not
+    show. Cause unknown.
 - **Payments in lieu of dividends.** IBKR lends the shares (Stock Yield
   Enhancement Program) and pays a substitute instead of the dividend. Give
   these payments and their withholding their own category, so the tax
