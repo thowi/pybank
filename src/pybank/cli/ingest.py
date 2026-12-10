@@ -3,6 +3,8 @@
 Accounts are configured in a TOML file passed as `--config`.
 """
 
+import copy
+import functools
 import itertools
 import logging
 import pathlib
@@ -28,6 +30,7 @@ from pybank.importer.beancount import (
     routing,
     transfer_matcher,
     transfer_review,
+    unbooked,
 )
 
 # beangulp reports progress a file at a time and leaves the line open until
@@ -69,12 +72,32 @@ def _cli() -> click.Group:
             raise click.ClickException(str(err)) from err
 
     group.callback = configure
+    group.add_command(_extract(group.commands["extract"]))
     group.add_command(_categorize)
     group.add_command(_confirm_transfers)
     group.add_command(_fetch_stocks)
     group.add_command(_review_ui)
     group.add_command(_unpaired)
     return group
+
+
+def _extract(command: click.Command) -> click.Command:
+    """Returns beangulp's extract, with the hook that reads the ledger file."""
+    # The hook needs the ledger's path, to load it again and see the errors.
+    # beangulp passes hooks only the loaded entries, so take the path from
+    # the command's --existing option.
+    # Keep beangulp's shared command unchanged.
+    command = copy.copy(command)
+    run = command.callback
+
+    def callback(**params):
+        if params["existing"]:
+            hook = functools.partial(unbooked.mark, params["existing"])
+            click.get_current_context().obj.hooks.insert(0, hook)
+        return run(**params)
+
+    command.callback = callback
+    return command
 
 
 def _load_ledger(ledger: str) -> data.Entries:

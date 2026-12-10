@@ -1,7 +1,7 @@
 import io
 
 from pybank.cli import ingest
-from pybank.importer.beancount import categorize, transfer_matcher
+from pybank.importer.beancount import categorize, transfer_matcher, unbooked
 
 ONE_SECTION = """\
 [postfinance.checking]
@@ -345,3 +345,17 @@ def test_categorize_needs_a_model(tmp_path, monkeypatch, capsys):
     assert _categorize(tmp_path, monkeypatch, config=ONE_SECTION) == 1
 
     assert "[categorize] needs a model" in capsys.readouterr().err
+
+
+def test_extract_hands_the_existing_ledger_to_the_unbooked_hook(tmp_path, monkeypatch):
+    ledger = tmp_path / "main.beancount"
+    ledger.write_text("", encoding="utf-8")
+    (tmp_path / "statements").mkdir()
+    seen = []
+    monkeypatch.setattr(unbooked, "mark", lambda path, extracted, _: seen.append(path) or extracted)
+
+    config = _write(tmp_path, ONE_SECTION)
+    args = ["--config", config, "extract", "-e", str(ledger), str(tmp_path / "statements")]
+
+    assert ingest.main(args) == 0
+    assert seen == [str(ledger)]
