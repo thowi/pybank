@@ -402,7 +402,7 @@ Decided: They wait until the remaining accounts are imported. Each new
 account brings the other leg of some transfers, so more pairs then book
 unasked. Until then their legs stay uncategorized.
 
-One move of award shares from the EAC to IBKR moves shares, and the
+One move of award shares from the EAC to IBKR moves shares. The
 matcher pairs cash legs only:
 
 - The EAC row takes the lots out. IBKR's ACATS rows book them in, two days
@@ -416,9 +416,9 @@ matcher pairs cash legs only:
 Decided 2026-12-09: Book the move through `Assets:Transfers:InTransit` with
 hand-written rows in `manual.beancount`.
 
-- The hand rows move lots that only the year files hold, so they fail to
+- The hand rows move lots that only the year files hold. They fail to
   book during a rebuild. beangulp then drops them before its duplicate
-  check, and the importer wrote them a second time. The hook in
+  check. The importer wrote them a second time. The hook in
   `unbooked.py` finds the dropped rows and skips the copies.
 - A matcher for share moves waits until more moves show their row shapes:
   Crypto tokens, and private shares that unlock after an IPO.
@@ -1074,7 +1074,7 @@ returns. Scripts: `Ledger-rebuild/refund-match/` (`score2.py`).
   rows sum to the bill's total. Phase 4 plans the same check after each
   fetch, so build it once for both.
 - **IBKR capital gains.** Checked 2026-12-10 against the realized gain of
-  each sale in the Flex files. The 2025 total is right, and no cash or
+  each sale in the Flex files. The 2025 total is right. No cash or
   share move counts as a gain. Three smaller errors are open:
   - A 2022 spin-off gives the new shares almost no cost. Their later gain
     is too high. Hypothesis: The parent's loss is too large because its
