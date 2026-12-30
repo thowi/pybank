@@ -84,8 +84,8 @@ def _cli() -> click.Group:
 def _extract(command: click.Command) -> click.Command:
     """Returns beangulp's extract, with the hook that reads the ledger file."""
     # The hook needs the ledger's path, to load it again and see the errors.
-    # beangulp passes hooks only the loaded entries, so take the path from
-    # the command's --existing option.
+    # beangulp passes hooks only the loaded entries. The command's --existing
+    # option has the path.
     # Keep beangulp's shared command unchanged.
     command = copy.copy(command)
     run = command.callback

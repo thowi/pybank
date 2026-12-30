@@ -15,7 +15,7 @@ from .hooks import Group
 def mark(ledger: str, extracted: list[Group], existing: data.Entries) -> list[Group]:
     """Marks the rows that `ledger` holds on an entry with a load error.
 
-    Run it as the first hook, so the other hooks skip these rows.
+    Run it as the first hook. The other hooks then skip these rows.
     """
     # beangulp dedupes against the booked entries only, and the loader drops
     # an entry that fails to book. A hand row that sells or moves lots fails

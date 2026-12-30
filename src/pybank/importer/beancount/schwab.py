@@ -101,8 +101,6 @@ logger = logging.getLogger(__name__)
 
 
 class BrokerageAccounts(NamedTuple):
-    """Where a brokerage account's rows book."""
-
     cash: str
     withholding_tax: str
     dividends: str = "Income:Schwab:Dividends"
@@ -111,7 +109,7 @@ class BrokerageAccounts(NamedTuple):
 
 
 class EacAccounts(NamedTuple):
-    """Where an Equity Award Center account's rows book."""
+    """Ledger accounts for an Equity Award Center account."""
 
     cash: str
     securities: str
@@ -387,7 +385,7 @@ class EacImporter(beangulp.Importer):
     """
 
     def __init__(self, accounts: EacAccounts, histories: Mapping[str, stock_history.History]):
-        """`histories` is what `stock_history.load` returns."""
+        """Takes `histories` from `stock_history.load`."""
         self._accounts = accounts
         self._histories = histories
 

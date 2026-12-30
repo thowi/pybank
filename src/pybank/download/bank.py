@@ -28,7 +28,7 @@ class Bank:
         password: str | None = None,
         statements: list[str] | None = None,
     ) -> None:
-        """Will prompt the user if either user name or password are not defined.
+        """Logs in. Prompts the user for a missing user name or password.
 
         :param username: The user name.
         :param password: The password.
@@ -37,7 +37,7 @@ class Bank:
         raise NotImplementedError()
 
     def logout(self) -> None:
-        """Will log out of the bank account."""
+        """Logs out of the bank account."""
         raise NotImplementedError()
 
     def get_accounts(self) -> list[model.Account]:

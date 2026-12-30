@@ -5,8 +5,8 @@ from beangulp import extract
 
 from pybank.importer.beancount import unbooked
 
-# The move takes out a lot that this ledger never opened, so no posting names
-# the cost currency and the entry fails to book.
+# The move takes out a lot that this ledger never opened. No posting names the
+# cost currency. This makes the entry fail to book.
 LEDGER = """\
 2020-01-01 open Assets:Broker:Shares "FIFO"
 2020-01-01 open Assets:Transfers:InTransit

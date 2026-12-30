@@ -111,7 +111,7 @@ class Suggestion(NamedTuple):
 
 
 class Settings(NamedTuple):
-    """How to ask the model, and how sure a suggestion must be to go in bulk."""
+    """Settings for the model, and for which suggestions are sure."""
 
     # Where the person lives. The prompt names it if set.
     country: str | None = None
@@ -219,7 +219,7 @@ def _grams(text: str) -> list[str]:
 
 
 class _Index:
-    """Finds the texts most like a given one, by TF-IDF cosine similarity.
+    """Index that finds similar texts, by TF-IDF cosine similarity.
 
     Over `_grams`, with sublinear term frequency and smoothed IDF, and only the
     groups that two texts or more share.

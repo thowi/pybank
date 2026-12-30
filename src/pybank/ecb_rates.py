@@ -41,10 +41,10 @@ Rate = tuple[datetime.date, decimal.Decimal]
 
 
 class Source(source.Source):
-    """Quotes a ticker from the ECB reference rates.
+    """Price source for the ECB reference rates.
 
-    The ECB quotes every currency against the euro, so a pair without the euro
-    is derived through it. A day without a rate, such as a weekend or an ECB
+    The ECB quotes every currency against the euro. A pair without the euro is
+    derived through it. A day without a rate, such as a weekend or an ECB
     holiday, takes the newest rate before it.
     """
 

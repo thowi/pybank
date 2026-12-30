@@ -8,16 +8,16 @@ from beangulp import exceptions
 # any other. The message quotes what to copy into the config, so it has to stay
 # readable.
 class ConfigError(exceptions.Error):
-    """The configuration is missing, unreadable, or does not say enough."""
+    """Error for a missing, unreadable or incomplete configuration."""
 
 
 class AccountRouter:
-    """Maps the account identifier from a statement to a ledger account.
+    """Map from the account identifiers in statements to ledger accounts.
 
     Every statement names the account or card it came from. The caller
-    configures a fragment of that identifier rather than the whole of it, so
-    no full account number has to live in config, and an identifier the bank
-    reformats between exports still matches.
+    configures a fragment of that identifier. This keeps full account numbers
+    out of the config. An identifier that the bank reformats between exports
+    still matches.
 
     A statement naming `XXXX XXXX XXXX 1234 Gold Card` and one naming
     `XXXXXXXXXXXX1234` both route on the fragment `1234`.

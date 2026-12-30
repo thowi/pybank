@@ -235,7 +235,7 @@ class Importer(beangulp.Importer):
     """
 
     def __init__(self, accounts: Accounts, histories: Mapping[str, stock_history.History]):
-        """`histories` is what `stock_history.load` returns."""
+        """Takes `histories` from `stock_history.load`."""
         self._accounts = accounts
         self._histories = histories
 

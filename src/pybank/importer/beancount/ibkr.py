@@ -115,8 +115,6 @@ logger = logging.getLogger(__name__)
 
 
 class Accounts(NamedTuple):
-    """An account where transactions book."""
-
     # A prefix: The ledger appends the currency, like IBKR's balances.
     cash: str
     securities: str
@@ -430,16 +428,16 @@ def _log_unread(statement: Types.FlexStatement) -> None:
 
 
 class Importer(beangulp.Importer):
-    """Reads one Flex XML file into directives.
+    """Importer for IBKR Flex XML files.
 
     The saved query must select Trades with Closed Lots, Cash Transactions,
     Transfers, Corporate Actions, Sales Tax, and Cash Report with a currency
     breakout, with dates as `yyyyMMdd`, times as `HHmmss` and `;` between them.
     Sections this does not read are logged with a reason.
 
-    Open the securities account `"FIFO"`. A closing trade names only the
-    currency its lot cost, so the ledger's own booking method picks the lot,
-    and the default booking rejects a reduction that spans two lots.
+    Open the securities account `"FIFO"`. A closing trade names only the cost
+    currency of its lot. The ledger's own booking method picks the lot. The
+    default booking rejects a reduction that spans two lots.
     """
 
     def __init__(self, accounts: Accounts):
@@ -758,7 +756,7 @@ class Importer(beangulp.Importer):
         lots: Sequence[TransferLot],
         commodities: Commodities,
     ) -> _Built:
-        """A position moved in or out of the account, with its lots."""
+        """Books a position that moved in or out, with its lots."""
         # The counterparty is another broker, not an account in this ledger, so
         # the other leg stays uncategorized for phase 3 to match up, the same
         # way a deposit does. Each lot keeps the basis and open date it arrived
@@ -851,7 +849,7 @@ class Importer(beangulp.Importer):
         return postings
 
     def _sales_tax(self, tax: Types.SalesTax) -> _Built:
-        """VAT charged on a service, market data most often."""
+        """Books VAT charged on a service, market data most often."""
         # The only cash movement in the export that no other section restates,
         # which is why it books here rather than being read as a cross check
         # the way `TransactionTaxes` is: That one only repeats the `taxes`
@@ -985,7 +983,7 @@ class Importer(beangulp.Importer):
         currency: str,
         date: datetime.date,
     ) -> list[data.Posting]:
-        """Arriving shares open a lot at IBKR's value, leaving ones close."""
+        """Opens a lot for arriving shares at IBKR's value, or closes lots."""
         # `value` is the position value the reorg added or removed, so it is
         # the basis of what arrived. It is zero on a spinoff or a rights issue,
         # where IBKR hands over the shares without assigning basis to them.
@@ -1010,7 +1008,7 @@ class Importer(beangulp.Importer):
         ]
 
     def _balances(self, statement: Types.FlexStatement, meta: data.Meta) -> data.Entries:
-        """One assertion per currency, dated the day after the statement."""
+        """Returns an assertion per currency for the day after the statement."""
         # An assertion evaluates at the start of its date, so the day after the
         # last covered day is the first moment the closing cash is true.
         entries: data.Entries = []

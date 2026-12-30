@@ -38,7 +38,7 @@ _CLOSE_DAYS = 7
 
 
 class Split(NamedTuple):
-    """From `date` on, `denominator` old shares are `numerator` new shares."""
+    """A split: From `date` on, `denominator` old shares are `numerator` new."""
 
     # The cache file stores a split as this tuple, so the order is load-bearing.
     date: datetime.date

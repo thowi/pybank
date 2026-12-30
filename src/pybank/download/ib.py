@@ -595,7 +595,7 @@ class InteractiveBrokers(bank.Bank):
         browser.implicitly_wait(self._WEBDRIVER_TIMEOUT)
 
     def _is_element_displayed_now(self, lookup_callable):
-        """Doesn't wait for an element but returns if it's displayed now."""
+        """Returns whether an element is displayed now, without a wait."""
         browser = self._browser
         browser.implicitly_wait(0)
         displayed = download.is_element_displayed(lookup_callable)

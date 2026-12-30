@@ -83,7 +83,7 @@ _Section = tuple[str, list[_Record]]
 
 
 class Target(NamedTuple):
-    """Where one account named in the export lands in the ledger."""
+    """Ledger account and currency for one account named in the export."""
 
     account: data.Account
     currency: str
@@ -140,7 +140,7 @@ def _first(record: _Record, code: str) -> str | None:
 
 
 def _number(number_str: str) -> decimal.Decimal:
-    """Comma thousands separator, dot decimal point."""
+    """Parses a number with comma thousands separators and a decimal point."""
     return decimal.Decimal(number_str.replace(",", ""))
 
 

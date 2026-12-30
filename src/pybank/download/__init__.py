@@ -164,4 +164,4 @@ def wait_until(
 
 
 class OperationTimeoutError(Exception):
-    """Thrown when a wait function times out."""
+    """Error for a wait function that times out."""

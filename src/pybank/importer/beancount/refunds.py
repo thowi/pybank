@@ -44,7 +44,7 @@ _WORD = re.compile(r"[^\W\d_]\w{2,}")
 
 
 class Config(NamedTuple):
-    """Which open money-in rows count as refunds, and how to read merchants."""
+    """Rules for which money-in rows are refunds, and for merchant names."""
 
     # Money in on these accounts, incl. child accounts.
     accounts: tuple[data.Account, ...] = ()
