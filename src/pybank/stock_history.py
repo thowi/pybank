@@ -8,6 +8,7 @@ to the network, so an import gives the same result each run.
 - `fetch` gets the history of one ticker from Yahoo Finance.
 - `refresh` fetches the history of each ticker into a cache.
 - `load` and `save` read and write the cache file.
+- `close` gives the close of a day.
 - `visible_splits`, `factor` and `scale` tell the scale that a price is at.
 """
 
@@ -32,7 +33,7 @@ _TIMEOUT_SECONDS = 30
 # with a ratio inside this band cannot be told from a day's price spread.
 _TOLERANCE = decimal.Decimal("1.25")
 
-# How many days back a check looks for a close, to step over holidays.
+# How many days back a search looks for a close, to step over holidays.
 _CLOSE_DAYS = 7
 
 
@@ -181,6 +182,12 @@ def factor(history: History, after: datetime.date, until: datetime.date) -> deci
     return result
 
 
+def close(history: History, day: datetime.date) -> decimal.Decimal | None:
+    """Returns the newest close up to `day`, or None if none is cached near."""
+    days = (day - datetime.timedelta(days=k) for k in range(_CLOSE_DAYS))
+    return next((history.closes[d] for d in days if d in history.closes), None)
+
+
 def scale(history: History, day: datetime.date, price: decimal.Decimal) -> decimal.Decimal | None:
     """Returns the factor that a later split divided `price` on `day` by.
 
@@ -189,14 +196,10 @@ def scale(history: History, day: datetime.date, price: decimal.Decimal) -> decim
     after them. Returns None if no close is cached near `day`, or if `price`
     fits no factor.
     """
-    closes = [
-        history.closes[d]
-        for d in (day - datetime.timedelta(days=k) for k in range(_CLOSE_DAYS))
-        if d in history.closes
-    ]
-    if not closes or not price:
+    traded = close(history, day)
+    if traded is None or not price:
         return None
-    observed = closes[0] / price
+    observed = traded / price
     candidate = decimal.Decimal(1)
     candidates = [candidate]
     for split in visible_splits(history):

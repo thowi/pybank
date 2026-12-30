@@ -16,6 +16,7 @@ from . import (
     categorize,
     dkb,
     ibkr,
+    kraken,
     postfinance,
     qif,
     qif_sidecar,
@@ -71,6 +72,16 @@ def _ibkr(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
     except TypeError as err:
         raise routing.ConfigError(f"[ibkr]: {err}") from err
     return [ibkr.Importer(accounts)]
+
+
+def _kraken(
+    section: dict, shared: SharedAccounts, histories: dict[str, stock_history.History]
+) -> list[beangulp.Importer]:
+    try:
+        accounts = kraken.Accounts(**section)
+    except TypeError as err:
+        raise routing.ConfigError(f"[kraken]: {err}") from err
+    return [kraken.Importer(accounts, histories)]
 
 
 def _postfinance(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
@@ -151,6 +162,7 @@ def _wise(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
 _BUILDERS = {
     "dkb": _dkb,
     "ibkr": _ibkr,
+    "kraken": _kraken,
     "postfinance": _postfinance,
     "qif": _qif,
     "revolut": _revolut,
@@ -172,8 +184,12 @@ def _importers(
         raise routing.ConfigError(f"Unknown config sections: {', '.join(unknown)}")
     shared = _shared(loaded)
     result = []
-    # Only the Schwab EAC reads the stock histories.
-    builders = {**_BUILDERS, "schwab": functools.partial(_schwab, histories=histories)}
+    # Only Kraken and the Schwab EAC read the stock histories.
+    builders = {
+        **_BUILDERS,
+        "kraken": functools.partial(_kraken, histories=histories),
+        "schwab": functools.partial(_schwab, histories=histories),
+    }
     for name, build in builders.items():
         if name in loaded:
             result.extend(build(loaded[name], shared))

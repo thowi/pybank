@@ -10,6 +10,7 @@ from pybank.importer.beancount import (
     SharedAccounts,
     dkb,
     ibkr,
+    kraken,
     pipeline,
     postfinance,
     qif,
@@ -31,6 +32,10 @@ FULL_CONFIG = """\
 [ibkr]
 cash = "Assets:Broker:Cash"
 securities = "Assets:Broker:Securities"
+
+[kraken]
+cash = "Assets:Exchange:Cash"
+coins = "Assets:Exchange:Coins"
 
 [postfinance.card]
 "0000" = "Liabilities:Bank:Card"
@@ -87,11 +92,12 @@ def _of_type(importers, cls):
 def test_a_full_config_builds_every_importer(tmp_path):
     built = pipeline._importers(config.load(_write(tmp_path, FULL_CONFIG)), {})
 
-    assert len(built) == 11
+    assert len(built) == 12
     for cls in (
         dkb.CheckingImporter,
         dkb.CreditCardImporter,
         ibkr.Importer,
+        kraken.Importer,
         postfinance.CheckingImporter,
         postfinance.CreditCardImporter,
         qif.Importer,
@@ -326,6 +332,13 @@ def test_schwab_accounts_reach_each_importer(tmp_path):
     assert brokerage.account("ignored.csv") == "Assets:Broker2:Cash"
 
 
+def test_a_bad_kraken_section_is_reported(tmp_path):
+    loaded = config.load(_write(tmp_path, '[kraken]\ncash = "Assets:A"\n'))
+
+    with pytest.raises(routing.ConfigError, match="kraken"):
+        pipeline._importers(loaded, {})
+
+
 @pytest.mark.parametrize(
     ("content", "match"),
     [
@@ -341,7 +354,7 @@ def test_a_bad_schwab_section_is_reported(tmp_path, content, match):
         pipeline._importers(loaded, {})
 
 
-def test_the_stock_histories_reach_the_eac_importer_and_the_splits_hook(tmp_path):
+def test_the_stock_histories_reach_their_readers(tmp_path):
     path = _write(tmp_path, FULL_CONFIG)
     history = stock_history.History(closes={}, currency="USD", splits=[], ticker="ABCD")
     stock_history.save(pathlib.Path(config.stock_history_path(path)), {"ABCD": history})
@@ -350,11 +363,13 @@ def test_the_stock_histories_reach_the_eac_importer_and_the_splits_hook(tmp_path
 
     (eac,) = _of_type(run.importers, schwab.EacImporter)
     assert eac._histories == {"ABCD": history}
+    (exchange,) = _of_type(run.importers, kraken.Importer)
+    assert exchange._histories == {"ABCD": history}
     assert run.hooks[0].args == ({"ABCD": history}, {"Assets:Awards:Shares"})
 
 
 def test_ingest_wires_every_importer_and_hook(tmp_path):
     run = pipeline.ingest(_write(tmp_path, FULL_CONFIG))
 
-    assert len(run.importers) == 11
+    assert len(run.importers) == 12
     assert len(run.hooks) == 7
