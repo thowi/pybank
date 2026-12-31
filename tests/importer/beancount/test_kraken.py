@@ -188,6 +188,21 @@ def test_a_reward_that_kraken_keeps_is_left_out(tmp_path):
     assert not _extract(_write(tmp_path, "R1,02,earn,reward,DOT,0.1,0.1"))
 
 
+def test_krakens_own_usd_value_wins_over_the_close(tmp_path):
+    header = f"{_HEADER},amountusd"
+    path = tmp_path / "ledgers.csv"
+    path.write_text(
+        f"{header}\n"
+        "L1,R1,2030-01-02 10:00:00,staking,,currency,DOT,1.25,0.25,0,7.5\n"
+        "L2,R2,2030-01-03 10:00:00,staking,,currency,DOT,1,0,0,\n"
+    )
+
+    valued, blank = _load(tmp_path, _extract(str(path)))
+
+    assert _totals([valued])[ACCOUNTS.rewards, "USD"] == D(-6)
+    assert _totals([blank])[ACCOUNTS.rewards, "USD"] == D(-5)
+
+
 def test_a_coin_without_a_price_costs_zero_and_is_reported(tmp_path, caplog):
     path = _write(tmp_path, "R1,02,staking,,NEW,1,0")
 

@@ -82,6 +82,9 @@ _TRADE = "trade"
 # The cost currency of a coin with no price, or of lots from an older file.
 _DEFAULT_CURRENCY = "USD"
 
+# The digits kept of a computed price. The rest is noise of the division.
+_PRICE_CONTEXT = decimal.Context(prec=10)
+
 # Separates the fee's import ID from its row's.
 _FEE_ID_MARKER = "fee"
 
@@ -105,6 +108,7 @@ class _Row(NamedTuple):
     time: str
     txid: str
     type: str
+    usd_value: decimal.Decimal
 
     @property
     def date(self) -> datetime.date:
@@ -121,6 +125,13 @@ class _Row(NamedTuple):
     @property
     def net(self) -> decimal.Decimal:
         return self.amount - self.fee
+
+    @property
+    def usd_price(self) -> decimal.Decimal | None:
+        """Returns the price of one coin by Kraken's own USD value, if any."""
+        if self.amount and self.usd_value:
+            return _PRICE_CONTEXT.divide(self.usd_value, self.amount)
+        return None
 
 
 class _Lot(NamedTuple):
@@ -169,6 +180,8 @@ def _read(filepath: str) -> list[_Row]:
             time=row["time"],
             txid=row["txid"],
             type=row["type"],
+            # Older exports lack this column.
+            usd_value=decimal.Decimal(row.get("amountusd") or 0),
         )
         for row in csv.DictReader(csvfile.read_text(filepath).splitlines())
         # A row without an ID is still pending. Once booked, it comes again.
@@ -212,16 +225,17 @@ class Importer(beangulp.Importer):
     """Importer for Kraken ledger CSVs.
 
     A trade books at its price, with the fee apart. A sale closes the oldest
-    lots, and its gain goes to `pnl`. A reward is income at the coin's close
-    of that day, net of Kraken's share. Both sides of a move between Kraken's
-    own products are left out.
+    lots. Its gain goes to `pnl`. A reward is income at the coin's price, net
+    of Kraken's share. Both sides of a move between Kraken's own products are
+    left out.
 
     Every other row, such as a deposit, stays uncategorized for the transfer
-    matcher or a person. A coin that arrives this way takes the day's close as
-    its cost. A coin that leaves takes its lots' cost with it.
+    matcher or a person. A coin that arrives this way takes its price as its
+    cost. A coin that leaves takes its lots' cost with it.
 
-    The closes come from `histories`. A coin without a history costs zero. A
-    warning says so.
+    The price comes from the row's `amountusd`. Without that value it is the
+    day's close from `histories`. A coin with neither costs zero. A warning
+    says so.
 
     The importer books no balance assertions. Each row states the balance of
     its own product, such as `DOT28.S`. Several products book as one coin. A
@@ -361,10 +375,10 @@ class Importer(beangulp.Importer):
         units = amount.Amount(number, row.commodity)
         if row.is_fiat:
             return [_posting(self._accounts.cash, units)]
-        close = self._close(row)
+        price = self._price(row)
         if number < 0:
-            return self._coins_out(row.commodity, -number, close, lots)
-        return [self._coins_in(units, position.Cost(*close, row.date, None), lots)]
+            return self._coins_out(row.commodity, -number, price, lots)
+        return [self._coins_in(units, position.Cost(*price, row.date, None), lots)]
 
     def _coins_in(self, units: amount.Amount, cost: position.Cost, lots: _Lots) -> data.Posting:
         lots.add(units.currency, _Lot(cost=cost, number=units.number))
@@ -391,8 +405,11 @@ class Importer(beangulp.Importer):
             postings.append(_posting(coins, amount.Amount(-number, commodity), spec, price))
         return postings
 
-    def _close(self, row: _Row) -> amount.Amount:
-        """Returns the coin's close of that day, or zero if none is cached."""
+    def _price(self, row: _Row) -> amount.Amount:
+        """Returns the coin's price, or zero if neither source has one."""
+        # Kraken knows coins and days that Yahoo has no close for.
+        if row.usd_price:
+            return amount.Amount(row.usd_price, "USD")
         history = self._histories.get(row.commodity)
         # Without a declared ticker, `fetch-stocks` takes the commodity's name.
         # Yahoo may list an unrelated stock or fund under it.
