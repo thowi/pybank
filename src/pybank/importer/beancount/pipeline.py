@@ -20,6 +20,7 @@ from . import (
     ibkr,
     kraken,
     morganstanley,
+    morganstanley_statements,
     postfinance,
     qif,
     qif_sidecar,
@@ -117,6 +118,16 @@ def _morganstanley(
     return [morganstanley.Importer(accounts, histories, plans)]
 
 
+def _morganstanley_statements(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
+    try:
+        accounts = morganstanley_statements.Accounts(
+            **{"withholding_tax": shared.withholding_tax, **section}
+        )
+    except TypeError as err:
+        raise routing.ConfigError(f"[morganstanley_statements]: {err}") from err
+    return [morganstanley_statements.Importer(accounts)]
+
+
 def _postfinance(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
     importers = []
     card = _accounts(section, "card", "postfinance.card")
@@ -197,6 +208,7 @@ _BUILDERS = {
     "ibkr": _ibkr,
     "kraken": _kraken,
     "morganstanley": _morganstanley,
+    "morganstanley_statements": _morganstanley_statements,
     "postfinance": _postfinance,
     "qif": _qif,
     "revolut": _revolut,

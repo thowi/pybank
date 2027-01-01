@@ -13,6 +13,7 @@ from pybank.importer.beancount import (
     ibkr,
     kraken,
     morganstanley,
+    morganstanley_statements,
     pipeline,
     postfinance,
     qif,
@@ -46,6 +47,9 @@ vest = "Income:Vest"
 
 [morganstanley.plans]
 "Plan A" = "ABCD"
+
+[morganstanley_statements]
+cash = "Assets:Plan:Cash"
 
 [postfinance.card]
 "0000" = "Liabilities:Bank:Card"
@@ -102,13 +106,14 @@ def _of_type(importers, cls):
 def test_a_full_config_builds_every_importer(tmp_path):
     built = pipeline._importers(config.load(_write(tmp_path, FULL_CONFIG)), {})
 
-    assert len(built) == 13
+    assert len(built) == 14
     for cls in (
         dkb.CheckingImporter,
         dkb.CreditCardImporter,
         ibkr.Importer,
         kraken.Importer,
         morganstanley.Importer,
+        morganstanley_statements.Importer,
         postfinance.CheckingImporter,
         postfinance.CreditCardImporter,
         qif.Importer,
@@ -179,14 +184,17 @@ def test_a_section_withholding_tax_wins_over_the_accounts_table(tmp_path):
         '[accounts]\nwithholding_tax = "Expenses:Tax:Shared"\n\n'
         + IBKR_SECTION
         + 'withholding_tax = "Expenses:Tax:Own"\n\n'
+        + '[morganstanley_statements]\ncash = "Assets:Plan:Cash"\n\n'
         + '[schwab.brokerage]\ncash = "Assets:Broker2:Cash"\n'
     )
     built = pipeline._importers(config.load(_write(tmp_path, content)), {})
 
     (broker,) = _of_type(built, ibkr.Importer)
+    (statements,) = _of_type(built, morganstanley_statements.Importer)
     (brokerage,) = _of_type(built, schwab.BrokerageImporter)
     assert broker._accounts.withholding_tax == "Expenses:Tax:Own"
     assert brokerage._accounts.withholding_tax == "Expenses:Tax:Shared"
+    assert statements._accounts.withholding_tax == "Expenses:Tax:Shared"
 
 
 def test_ibkr_without_securities_is_reported(tmp_path):
@@ -370,6 +378,7 @@ def test_a_bad_schwab_section_is_reported(tmp_path, content, match):
     [
         '[morganstanley]\ncash = "Assets:A"\nsecurities = "Assets:B"\nvest = "Income:C"\n',
         '[morganstanley.plans]\n"Plan A" = "ABCD"\n',
+        "[morganstanley_statements]\n",
     ],
 )
 def test_a_bad_morganstanley_section_is_reported(tmp_path, content):
@@ -433,5 +442,5 @@ def test_the_stock_histories_reach_their_readers(tmp_path):
 def test_ingest_wires_every_importer_and_hook(tmp_path):
     run = pipeline.ingest(_write(tmp_path, FULL_CONFIG))
 
-    assert len(run.importers) == 13
+    assert len(run.importers) == 14
     assert len(run.hooks) == 8

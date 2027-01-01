@@ -47,7 +47,18 @@ vest = "Income:Salary:Stocks"
 
 [morganstanley.plans]  # The stock of each plan in the report.
 "Example Plan" = "ABCD"
+
+[morganstanley_statements]
+cash = "Assets:MorganStanley:Cash"
 ```
+
+`[morganstanley]` reads the CSV activity report, for the vests and sales.
+`[morganstanley_statements]` reads the quarterly PDF statements, for the
+dividends and the US tax on them. It supports one stock, and not the older
+statements with another layout.
+
+The activity report can hold dividends too. If both sources cover one, limit
+a section with a [date range](#date-range).
 
 ## Shared accounts
 
@@ -62,8 +73,8 @@ opening_balances = "Equity:Opening-Balances"
 withholding_tax = "Expenses:Taxes:Withholding"
 ```
 
-`[ibkr]`, `[schwab.brokerage]` and `[schwab.eac]` can name their own
-`withholding_tax`.
+`[ibkr]`, `[morganstanley_statements]`, `[schwab.brokerage]` and
+`[schwab.eac]` can name their own `withholding_tax`.
 
 ## Date range
 
