@@ -8,9 +8,11 @@ from pybank import config, stock_history
 from pybank.importer.beancount import (
     UNCATEGORIZED,
     SharedAccounts,
+    date_range,
     dkb,
     ibkr,
     kraken,
+    morganstanley,
     pipeline,
     postfinance,
     qif,
@@ -36,6 +38,14 @@ securities = "Assets:Broker:Securities"
 [kraken]
 cash = "Assets:Exchange:Cash"
 coins = "Assets:Exchange:Coins"
+
+[morganstanley]
+cash = "Assets:Plan:Cash"
+securities = "Assets:Plan:Shares"
+vest = "Income:Vest"
+
+[morganstanley.plans]
+"Plan A" = "ABCD"
 
 [postfinance.card]
 "0000" = "Liabilities:Bank:Card"
@@ -92,12 +102,13 @@ def _of_type(importers, cls):
 def test_a_full_config_builds_every_importer(tmp_path):
     built = pipeline._importers(config.load(_write(tmp_path, FULL_CONFIG)), {})
 
-    assert len(built) == 12
+    assert len(built) == 13
     for cls in (
         dkb.CheckingImporter,
         dkb.CreditCardImporter,
         ibkr.Importer,
         kraken.Importer,
+        morganstanley.Importer,
         postfinance.CheckingImporter,
         postfinance.CreditCardImporter,
         qif.Importer,
@@ -122,7 +133,7 @@ def test_a_missing_section_turns_that_institution_off(tmp_path):
 def test_the_configured_account_reaches_the_importer(tmp_path):
     loaded = config.load(_write(tmp_path, ONE_SECTION))
 
-    importer = pipeline._importers(loaded, {})[0]
+    (importer,) = pipeline._importers(loaded, {})
 
     assert importer._router.account_for("CH00 0000") == "Assets:A"
 
@@ -156,7 +167,7 @@ IBKR_SECTION = '[ibkr]\ncash = "Assets:Broker:Cash"\nsecurities = "Assets:Broker
 def test_ibkr_overrides_only_what_the_config_names(tmp_path):
     loaded = config.load(_write(tmp_path, IBKR_SECTION))
 
-    importer = pipeline._importers(loaded, {})[0]
+    (importer,) = pipeline._importers(loaded, {})
 
     assert importer.account("ignored.xml") == "Assets:Broker:Cash"
     assert importer._accounts.dividends == ibkr.Accounts._field_defaults["dividends"]
@@ -235,7 +246,7 @@ def test_the_hooks_keep_one_copy_of_a_hinted_row_the_export_also_holds(tmp_path)
     ]
 
     hooks = pipeline._hooks(
-        {}, set(), SharedAccounts(), config.hints(loaded), {}, [], refunds.Config(), {}, {}
+        {}, {}, set(), SharedAccounts(), config.hints(loaded), {}, [], refunds.Config(), {}, {}
     )
     for hook in hooks:
         groups = hook(groups, [])
@@ -354,6 +365,57 @@ def test_a_bad_schwab_section_is_reported(tmp_path, content, match):
         pipeline._importers(loaded, {})
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        '[morganstanley]\ncash = "Assets:A"\nsecurities = "Assets:B"\nvest = "Income:C"\n',
+        '[morganstanley.plans]\n"Plan A" = "ABCD"\n',
+    ],
+)
+def test_a_bad_morganstanley_section_is_reported(tmp_path, content):
+    loaded = config.load(_write(tmp_path, content))
+
+    with pytest.raises(routing.ConfigError, match="morganstanley"):
+        pipeline._importers(loaded, {})
+
+
+def test_a_date_range_drops_rows_before_any_other_hook(tmp_path):
+    section = "[postfinance]\nfrom = 2019-03-05\nuntil = 2019-12-31\n\n"
+    run = pipeline.ingest(_write(tmp_path, section + ONE_SECTION))
+    (importer,) = run.importers
+    group = ("a.csv", [_row(UNCATEGORIZED, flags.FLAG_WARNING)], "Assets:A", importer)
+
+    (dropped,) = run.hooks[0]([group], [])
+
+    assert dropped == ("a.csv", [], "Assets:A", importer)
+
+
+def test_a_section_without_a_range_keeps_every_date(tmp_path):
+    loaded = config.load(_write(tmp_path, ONE_SECTION))
+
+    (dates,) = pipeline._importers(loaded, {}).values()
+
+    assert dates == date_range.DateRange()
+
+
+@pytest.mark.parametrize(
+    "dates",
+    ['from = "2020-01-01"', "until = 2020-01-01T10:00:00", "from = 2020-01-02\nuntil = 2020-01-01"],
+)
+def test_a_bad_date_range_is_reported(tmp_path, dates):
+    loaded = config.load(_write(tmp_path, f"[postfinance]\n{dates}\n\n{ONE_SECTION}"))
+
+    with pytest.raises(routing.ConfigError, match=r"\[postfinance\]"):
+        pipeline._importers(loaded, {})
+
+
+def test_a_date_range_in_a_subtable_is_reported(tmp_path):
+    loaded = config.load(_write(tmp_path, f"{ONE_SECTION}until = 2020-12-31\n"))
+
+    with pytest.raises(routing.ConfigError, match=r"belong in \[postfinance\]"):
+        pipeline._importers(loaded, {})
+
+
 def test_the_stock_histories_reach_their_readers(tmp_path):
     path = _write(tmp_path, FULL_CONFIG)
     history = stock_history.History(closes={}, currency="USD", splits=[], ticker="ABCD")
@@ -365,11 +427,11 @@ def test_the_stock_histories_reach_their_readers(tmp_path):
     assert eac._histories == {"ABCD": history}
     (exchange,) = _of_type(run.importers, kraken.Importer)
     assert exchange._histories == {"ABCD": history}
-    assert run.hooks[0].args == ({"ABCD": history}, {"Assets:Awards:Shares"})
+    assert run.hooks[1].args == ({"ABCD": history}, {"Assets:Awards:Shares"})
 
 
 def test_ingest_wires_every_importer_and_hook(tmp_path):
     run = pipeline.ingest(_write(tmp_path, FULL_CONFIG))
 
-    assert len(run.importers) == 12
-    assert len(run.hooks) == 7
+    assert len(run.importers) == 13
+    assert len(run.hooks) == 8

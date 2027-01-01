@@ -4,6 +4,7 @@ Call `ingest` with the path of the config file. A front end runs the result
 through its `cli`, or through its `importers` and `hooks`.
 """
 
+import datetime
 import functools
 import pathlib
 
@@ -14,9 +15,11 @@ from pybank import config, stock_history
 from . import (
     SharedAccounts,
     categorize,
+    date_range,
     dkb,
     ibkr,
     kraken,
+    morganstanley,
     postfinance,
     qif,
     qif_sidecar,
@@ -53,6 +56,22 @@ def _shared(loaded: dict) -> SharedAccounts:
         raise routing.ConfigError(f"[accounts]: {err}") from err
 
 
+def _date_range(section: dict, name: str) -> date_range.DateRange:
+    """Returns the optional `from` and `until` of a section, both included."""
+    first = section.get("from", datetime.date.min)
+    last = section.get("until", datetime.date.max)
+    for key, value in (("from", first), ("until", last)):
+        # `isinstance` would accept a TOML time too.
+        if type(value) is not datetime.date:
+            raise routing.ConfigError(f"[{name}] {key} must be a date such as 2020-12-31")
+    if first > last:
+        raise routing.ConfigError(f"[{name}] from is after until")
+    for key, value in section.items():
+        if isinstance(value, dict) and {"from", "until"} & value.keys():
+            raise routing.ConfigError(f"[{name}.{key}] from and until belong in [{name}]")
+    return date_range.DateRange(first, last)
+
+
 def _dkb(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
     # The library is EUR-only in practice, but the account decides, not us.
     currency = section.get("currency", "EUR")
@@ -82,6 +101,20 @@ def _kraken(
     except TypeError as err:
         raise routing.ConfigError(f"[kraken]: {err}") from err
     return [kraken.Importer(accounts, histories)]
+
+
+def _morganstanley(
+    section: dict, shared: SharedAccounts, histories: dict[str, stock_history.History]
+) -> list[beangulp.Importer]:
+    plans = section.get("plans")
+    if not plans or not isinstance(plans, dict):
+        raise routing.ConfigError("[morganstanley.plans] must map at least one plan to a stock")
+    names = {key: value for key, value in section.items() if key != "plans"}
+    try:
+        accounts = morganstanley.Accounts(**names)
+    except TypeError as err:
+        raise routing.ConfigError(f"[morganstanley]: {err}") from err
+    return [morganstanley.Importer(accounts, histories, plans)]
 
 
 def _postfinance(section: dict, shared: SharedAccounts) -> list[beangulp.Importer]:
@@ -163,6 +196,7 @@ _BUILDERS = {
     "dkb": _dkb,
     "ibkr": _ibkr,
     "kraken": _kraken,
+    "morganstanley": _morganstanley,
     "postfinance": _postfinance,
     "qif": _qif,
     "revolut": _revolut,
@@ -174,8 +208,8 @@ _BUILDERS = {
 
 def _importers(
     loaded: dict, histories: dict[str, stock_history.History]
-) -> list[beangulp.Importer]:
-    """Returns one importer per configured source.
+) -> dict[beangulp.Importer, date_range.DateRange]:
+    """Returns one importer per configured source, with the dates to import.
 
     Raises `routing.ConfigError` on a bad section.
     """
@@ -183,16 +217,19 @@ def _importers(
     if unknown:
         raise routing.ConfigError(f"Unknown config sections: {', '.join(unknown)}")
     shared = _shared(loaded)
-    result = []
-    # Only Kraken and the Schwab EAC read the stock histories.
+    result = {}
+    # Only Kraken, Morgan Stanley and the Schwab EAC read the stock histories.
     builders = {
         **_BUILDERS,
         "kraken": functools.partial(_kraken, histories=histories),
+        "morganstanley": functools.partial(_morganstanley, histories=histories),
         "schwab": functools.partial(_schwab, histories=histories),
     }
     for name, build in builders.items():
         if name in loaded:
-            result.extend(build(loaded[name], shared))
+            dates = _date_range(loaded[name], name)
+            section = {k: v for k, v in loaded[name].items() if k not in ("from", "until")}
+            result.update(dict.fromkeys(build(section, shared), dates))
     if not result:
         raise routing.ConfigError(
             f"No importers configured. Expected one of: {', '.join(_BUILDERS)}"
@@ -207,6 +244,7 @@ def _split_accounts(loaded: dict) -> set[str]:
 
 
 def _hooks(
+    ranges: dict[beangulp.Importer, date_range.DateRange],
     histories: dict[str, stock_history.History],
     split_accounts: set[str],
     shared: SharedAccounts,
@@ -225,8 +263,10 @@ def _hooks(
     # not booked yet, so a rule that matches one of its legs takes it. The
     # refunds run after the rules, so a refund follows its purchase's account.
     # The approved and suggested categories run last, so they book only what
-    # is still open. The splits touch no open row, so they can go first.
+    # is still open. The splits touch no open row. They can go early.
+    # The date range goes first. The hooks after it get no row that it drops.
     return [
+        functools.partial(date_range.book, ranges),
         functools.partial(splits.book, histories, split_accounts),
         functools.partial(qif_sidecar.donate, shared),
         functools.partial(transfer_hints.book, hints),
@@ -245,7 +285,9 @@ def ingest(config_path: str) -> beangulp.Ingest:
     loaded = config.load(config_path)
     rules_path = config.rules_path(config_path)
     histories = stock_history.load(pathlib.Path(config.stock_history_path(config_path)))
+    importers = _importers(loaded, histories)
     hooks = _hooks(
+        importers,
         histories,
         _split_accounts(loaded),
         _shared(loaded),
@@ -256,4 +298,4 @@ def ingest(config_path: str) -> beangulp.Ingest:
         categorize.load_answers(config.category_answers_path(config_path)),
         categorize.load_suggested(config.suggestions_path(config_path)),
     )
-    return beangulp.Ingest(_importers(loaded, histories), hooks=hooks)
+    return beangulp.Ingest(list(importers), hooks=hooks)

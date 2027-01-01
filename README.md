@@ -26,9 +26,33 @@ Two entry points, `pybank-import` and `pybank-fetch`. Run either with
 $ uv run pybank-import --config "$config" extract "$statements" > "$outfile"
 ```
 
-The config is TOML, mostly one section per institution. The optional
-`[accounts]` table names the accounts that several importers book to. Each
-key is optional:
+# Configuration
+
+`pybank-import` reads a TOML file, mostly one section per institution. An
+institution without a section is not imported.
+
+## Institutions
+
+Each section names the accounts to book to:
+
+```toml
+[ibkr]
+cash = "Assets:IBKR:Cash"
+securities = "Assets:IBKR:Securities"
+
+[morganstanley]
+cash = "Assets:MorganStanley:Cash"
+securities = "Assets:MorganStanley:Securities"
+vest = "Income:Salary:Stocks"
+
+[morganstanley.plans]  # The stock of each plan in the report.
+"Example Plan" = "ABCD"
+```
+
+## Shared accounts
+
+The optional `[accounts]` table names the accounts that several importers
+book to. Each key is optional:
 
 ```toml
 [accounts]
@@ -38,9 +62,22 @@ opening_balances = "Equity:Opening-Balances"
 withholding_tax = "Expenses:Taxes:Withholding"
 ```
 
-`[ibkr]` needs `cash` and `securities`. `[ibkr]`, `[schwab.brokerage]` and
-`[schwab.eac]` take `withholding_tax` from `[accounts]` unless they name
-their own.
+`[ibkr]`, `[schwab.brokerage]` and `[schwab.eac]` can name their own
+`withholding_tax`.
+
+## Date range
+
+Every institution's section takes an optional `from` and `until`, both days
+included. Rows outside that range are dropped. Use it when two sources cover
+the same rows, such as after a move to another broker:
+
+```toml
+[morganstanley]
+until = 2020-12-31
+```
+
+Put them in the section itself, not in a subtable such as
+`[morganstanley.plans]`.
 
 # Development
 
